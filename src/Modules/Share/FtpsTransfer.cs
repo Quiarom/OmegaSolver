@@ -3,6 +3,7 @@ using System.Net;
 using System.Net.Sockets;
 using System.Security.Authentication;
 using System.Text;
+using System.Text.RegularExpressions;
 using FluentFTP;
 using FluentFTP.Exceptions;
 using OmegaSolver.Core;
@@ -25,7 +26,7 @@ internal static class FtpsTransfer
     {
         long sourceLength = new FileInfo(localFile).Length;
         string stagedPath = remotePath[..(remotePath.LastIndexOf('/') + 1)] + $".omega-{Guid.NewGuid():N}.part";
-        bool published = false;
+        bool deleteStagedOnFailure = true;
         try
         {
             if (client.UploadFile(localFile, stagedPath, FtpRemoteExists.NoCheck) != FtpStatus.Success ||
@@ -35,12 +36,30 @@ internal static class FtpsTransfer
             if (client.GetFileSize(stagedPath) != sourceLength)
                 throw new IOException("No se pudo verificar que el archivo remoto esté completo.");
 
-            client.Rename(stagedPath, remotePath);
-            published = true;
+            try
+            {
+                client.Rename(stagedPath, remotePath);
+            }
+            catch (FtpCommandException ex) when (IsRenameOverRefusal(client, ex))
+            {
+                deleteStagedOnFailure = false;
+                try
+                {
+                    client.DeleteFile(remotePath);
+                    client.Rename(stagedPath, remotePath);
+                }
+                catch (Exception fallbackError) when (fallbackError is FtpException or AuthenticationException or IOException or SocketException)
+                {
+                    throw new IOException(
+                        $"No se pudo confirmar el reemplazo de {remotePath}. Revisa el destino o el temporal completo {stagedPath}.",
+                        fallbackError);
+                }
+            }
+            deleteStagedOnFailure = false;
         }
         finally
         {
-            if (!published)
+            if (deleteStagedOnFailure)
             {
                 try { client.DeleteFile(stagedPath); }
                 catch (Exception ex) when (ex is FtpException or AuthenticationException or IOException or SocketException)
@@ -50,6 +69,13 @@ internal static class FtpsTransfer
             }
         }
     }
+
+    private static bool IsRenameOverRefusal(FtpClient client, FtpCommandException exception) =>
+        exception.CompletionCode is "550" or "553" &&
+        client.LastReplies is { Count: >= 2 } replies && replies[1].Code == "350" &&
+        Regex.IsMatch(client.LastReply.Message?.Trim() ?? "",
+            @"^(?:the )?(?:file|destination(?: file)?|target(?: file)?) (?:already )?exists[.!]?$",
+            RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
 
     internal static string EnsureDestination(FtpClient client, IEnumerable<string> segments, HashSet<string> known)
     {
