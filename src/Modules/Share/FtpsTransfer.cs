@@ -1,8 +1,11 @@
 using System.IO;
 using System.Net;
+using System.Net.Sockets;
 using System.Security.Authentication;
 using System.Text;
 using FluentFTP;
+using FluentFTP.Exceptions;
+using OmegaSolver.Core;
 
 namespace OmegaSolver.Modules.Share;
 
@@ -20,8 +23,32 @@ internal static class FtpsTransfer
 
     internal static void UploadFile(FtpClient client, string remotePath, string localFile)
     {
-        if (client.UploadFile(localFile, remotePath, FtpRemoteExists.OverwriteInPlace) != FtpStatus.Success)
-            throw new IOException("El servidor no confirmó la subida del archivo.");
+        long sourceLength = new FileInfo(localFile).Length;
+        string stagedPath = remotePath[..(remotePath.LastIndexOf('/') + 1)] + $".omega-{Guid.NewGuid():N}.part";
+        bool published = false;
+        try
+        {
+            if (client.UploadFile(localFile, stagedPath, FtpRemoteExists.NoCheck) != FtpStatus.Success ||
+                client.LastReply.Code is not ("226" or "250"))
+                throw new IOException("El servidor no confirmó la subida del archivo.");
+
+            if (client.GetFileSize(stagedPath) != sourceLength)
+                throw new IOException("No se pudo verificar que el archivo remoto esté completo.");
+
+            client.Rename(stagedPath, remotePath);
+            published = true;
+        }
+        finally
+        {
+            if (!published)
+            {
+                try { client.DeleteFile(stagedPath); }
+                catch (Exception ex) when (ex is FtpException or AuthenticationException or IOException or SocketException)
+                {
+                    Log.Write($"No se pudo eliminar el archivo temporal FTPS {stagedPath}: {ex.Message}");
+                }
+            }
+        }
     }
 
     internal static string EnsureDestination(FtpClient client, IEnumerable<string> segments, HashSet<string> known)
