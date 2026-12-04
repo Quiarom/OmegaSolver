@@ -196,10 +196,57 @@ public static class CleanupTargets
 
     private static bool IsCanonicalDirectory(string path)
     {
+        using var handle = OpenDirectory(path, 0, FileShare.ReadWrite | FileShare.Delete);
+        return IsCanonicalDirectory(path, handle);
+    }
+
+    internal static IDisposable? LockCustomDirectory(string path)
+    {
+        const uint FileListDirectory = 0x00000001;
+        var ancestors = new Stack<string>();
+        for (var directory = new DirectoryInfo(path); directory.Parent is { } parent; directory = parent)
+            ancestors.Push(directory.FullName);
+
+        var lease = new DirectoryLease();
+        bool locked = false;
+        try
+        {
+            foreach (string ancestor in ancestors)
+            {
+                var handle = OpenDirectory(ancestor, FileListDirectory, FileShare.Read);
+                lease.Handles.Push(handle);
+                if (!IsCanonicalDirectory(ancestor, handle)) return null;
+            }
+
+            locked = ancestors.Count > 0;
+            return locked ? lease : null;
+        }
+        finally
+        {
+            if (!locked) lease.Dispose();
+        }
+    }
+
+    private sealed class DirectoryLease : IDisposable
+    {
+        public Stack<SafeFileHandle> Handles { get; } = new();
+
+        public void Dispose()
+        {
+            while (Handles.TryPop(out var handle))
+                handle.Dispose();
+        }
+    }
+
+    private static SafeFileHandle OpenDirectory(string path, uint access, FileShare shareMode)
+    {
         const uint FileFlagBackupSemantics = 0x02000000;
+        return CreateFileW(@"\\?\" + path, access, shareMode, 0, FileMode.Open, FileFlagBackupSemantics, 0);
+    }
+
+    private static bool IsCanonicalDirectory(string path, SafeFileHandle handle)
+    {
         string expected = @"\\?\" + path;
-        using var handle = CreateFileW(expected, 0, FileShare.ReadWrite | FileShare.Delete, 0,
-            FileMode.Open, FileFlagBackupSemantics, 0);
         if (handle.IsInvalid) return false;
 
         var resolved = new StringBuilder(expected.Length + 1);

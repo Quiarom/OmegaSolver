@@ -101,6 +101,13 @@ public static class CleanupEngine
         IProgress<string>? progress,
         CancellationToken cancellationToken)
     {
+        using var directoryLease = target.IsCustom ? CleanupTargets.LockCustomDirectory(target.Path) : null;
+        if (target.IsCustom && directoryLease is null)
+        {
+            report.Errors.Add($"{target.Label}: no se pudo confirmar y proteger la ruta personalizada.");
+            return;
+        }
+
         var directory = new DirectoryInfo(target.Path);
         if (!directory.Exists) return;
 
