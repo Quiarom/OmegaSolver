@@ -23,16 +23,16 @@ param(
 $ErrorActionPreference = 'Stop'
 $script:cert = $null
 
-# La raiz se detecta subiendo desde la carpeta del script hasta encontrar el csproj,
+# La raiz se detecta subiendo desde la carpeta del script hasta encontrar la solucion,
 # asi funciona aunque se ejecute desde otra carpeta o desde un explorador de archivos.
 if (-not $Root) {
     $dir = $PSScriptRoot
-    while ($dir -and -not (Test-Path (Join-Path $dir 'OmegaSolver.csproj'))) {
+    while ($dir -and -not (Test-Path (Join-Path $dir 'OmegaSolver.slnx'))) {
         $parent = Split-Path -Parent $dir
         if (-not $parent -or $parent -eq $dir) { $dir = $null; break }
         $dir = $parent
     }
-    if (-not $dir) { throw "No se encontro OmegaSolver.csproj subiendo desde $PSScriptRoot. Usa -Root para indicar la carpeta del proyecto." }
+    if (-not $dir) { throw "No se encontro OmegaSolver.slnx subiendo desde $PSScriptRoot. Usa -Root para indicar la carpeta del repositorio." }
     $Root = $dir
 }
 $Root = (Resolve-Path $Root).Path

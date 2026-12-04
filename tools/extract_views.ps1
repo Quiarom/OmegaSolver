@@ -1,6 +1,6 @@
 $ErrorActionPreference = 'Stop'
 $src  = 'C:\Users\ARMON\Desktop\OMEGASOLVER MODULAR'
-$dst  = 'C:\Users\ARMON\Desktop\proyecto\OmegaSolverV5\Resources'
+$dst  = Join-Path $PSScriptRoot '..\src\OmegaSolver\Resources'
 $views = Join-Path $dst 'Views'
 if (-not (Test-Path $views)) { New-Item -ItemType Directory -Force -Path $views | Out-Null }
 $utf8 = New-Object System.Text.UTF8Encoding($false)

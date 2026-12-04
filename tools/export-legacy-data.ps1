@@ -1,14 +1,15 @@
 # tools/export-legacy-data.ps1
 # Exporta datos de la V4.4.4 (PowerShell) a JSON embebido para el port C#:
-#   Resources/strings.json  - textos ES/EN/PT fusionados (base + Features)
-#   Resources/themes.json   - 18 temas + 6 sub-paletas OMEGASOLVER
-#   Resources/omega-logo.b64          - logo principal (base64 exacto)
-#   Resources/omega-loading-logo.b64  - logo del cargador (base64 exacto)
+# En src/OmegaSolver/Resources:
+#   strings.json           - textos ES/EN/PT fusionados (base + Features)
+#   themes.json            - 18 temas + 6 sub-paletas OMEGASOLVER
+#   omega-logo.b64         - logo principal (base64 exacto)
+#   omega-loading-logo.b64 - logo del cargador (base64 exacto)
 # Uso: powershell -NoProfile -ExecutionPolicy Bypass -File tools\export-legacy-data.ps1
 
 param(
     [string]$ModularRoot = 'C:\Users\ARMON\Desktop\OMEGASOLVER MODULAR',
-    [string]$OutDir = (Join-Path $PSScriptRoot '..\Resources')
+    [string]$OutDir = (Join-Path $PSScriptRoot '..\src\OmegaSolver\Resources')
 )
 
 $ErrorActionPreference = 'Stop'
