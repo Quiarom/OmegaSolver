@@ -68,6 +68,7 @@ public static class Cli
 
     private static int SelfTest(string outputFile)
     {
+        int qaUnused;
         var lines = new List<string>();
         var total = System.Diagnostics.Stopwatch.StartNew();
         int failures = 0;
