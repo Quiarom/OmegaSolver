@@ -6,7 +6,10 @@ using OmegaSolver.Core;
 
 namespace OmegaSolver.Modules.Cleanup;
 
-public sealed record CleanupTarget(string Path, string Label, bool DeepOnly);
+public sealed record CleanupTarget(string Path, string Label, bool DeepOnly)
+{
+    internal bool IsCustom { get; init; }
+}
 
 public static class CleanupTargets
 {
@@ -50,7 +53,7 @@ public static class CleanupTargets
         foreach (string custom in settings.CustomCleanPaths)
         {
             if (TryGetSafeCustomPath(custom, out string full))
-                targets.Add(new CleanupTarget(full, "Ruta personalizada: " + custom, deep));
+                targets.Add(new CleanupTarget(full, "Ruta personalizada: " + custom, deep) { IsCustom = true });
         }
 
         return targets;
@@ -182,7 +185,7 @@ public static class CleanupTargets
         return true;
     }
 
-    private static bool IsWithin(string path, string parent)
+    internal static bool IsWithin(string path, string parent)
     {
         if (string.IsNullOrWhiteSpace(path) || string.IsNullOrWhiteSpace(parent)) return false;
         path = Path.TrimEndingDirectorySeparator(path);

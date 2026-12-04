@@ -459,8 +459,9 @@ public static class CleanupOps
             if (!CleanupTargets.TryGetSafeCustomPath(raw, out string full)) continue;
 
             progress?.Report("Limpiando: " + full);
+            var target = new CleanupTarget(full, full, false) { IsCustom = true };
             var report = CleanupEngine.RunAsync(
-                new[] { new CleanupTarget(full, full, false) }, null, CancellationToken.None).GetAwaiter().GetResult();
+                new[] { target }, null, CancellationToken.None).GetAwaiter().GetResult();
             items.Add(new CleanItem(full, report.FilesDeleted, Math.Round(report.BytesFreed / 1048576d, 2)));
         }
         return items;

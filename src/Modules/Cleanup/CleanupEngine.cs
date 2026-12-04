@@ -73,7 +73,7 @@ public static class CleanupEngine
                 if (!directory.Exists) continue;
 
                 var allDirs = new List<DirectoryInfo>();
-                foreach (FileInfo file in EnumerateFiles(directory, allDirs, cancellationToken))
+                foreach (FileInfo file in EnumerateFiles(directory, allDirs, target.IsCustom, cancellationToken))
                 {
                     try
                     {
@@ -108,7 +108,7 @@ public static class CleanupEngine
         var allDirs = new List<DirectoryInfo>();
         int processed = 0;
 
-        foreach (FileInfo file in EnumerateFiles(directory, allDirs, cancellationToken))
+        foreach (FileInfo file in EnumerateFiles(directory, allDirs, target.IsCustom, cancellationToken))
         {
             if (TryDeleteFile(file, out long length))
             {
@@ -149,6 +149,7 @@ public static class CleanupEngine
     private static IEnumerable<FileInfo> EnumerateFiles(
         DirectoryInfo root,
         List<DirectoryInfo> allDirectories,
+        bool isCustom,
         CancellationToken cancellationToken)
     {
         var stack = new Stack<DirectoryInfo>();
@@ -171,7 +172,7 @@ public static class CleanupEngine
             {
                 cancellationToken.ThrowIfCancellationRequested();
 
-                if (Protected(entry.FullName)) continue;
+                if (Protected(entry.FullName, isCustom)) continue;
 
                 FileInfo? file = null;
                 DirectoryInfo? subdirectory = null;
@@ -231,10 +232,16 @@ public static class CleanupEngine
         return false;
     }
 
-    private static bool Protected(string path)
+    private static bool Protected(string path, bool isCustom)
     {
         try
         {
+            if (isCustom)
+            {
+                return CleanupTargets.IsWithin(path, AppPaths.StateDir) ||
+                    CleanupTargets.IsWithin(path, Path.Combine(Path.GetTempPath(), ".net"));
+            }
+
             string normalized = path.ToLowerInvariant();
             string temp = Path.GetTempPath().TrimEnd('\\').ToLowerInvariant();
 
