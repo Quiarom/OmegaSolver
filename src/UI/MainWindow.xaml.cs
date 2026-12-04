@@ -17,8 +17,11 @@ using OmegaSolver.Modules.Toolbox;
 
 namespace OmegaSolver.UI;
 
+internal enum MainWindowMode { Normal, Offline, Verification }
+
 public partial class MainWindow : Window
 {
+    private readonly MainWindowMode _mode;
     private readonly ConcurrentQueue<string> _pendingLog = new();
     private readonly List<string> _logHistory = new();
     private readonly List<DispatcherTimer> _timers = new();
@@ -29,8 +32,11 @@ public partial class MainWindow : Window
 
     public Palette? CurrentPalette => Palettes.Current();
 
-    public MainWindow()
+    public MainWindow() : this(MainWindowMode.Normal) { }
+
+    internal MainWindow(MainWindowMode mode)
     {
+        _mode = mode;
         InitializeComponent();
         Ui.Main = this;
         NativeMethods.SetTaskbarIdentity();
@@ -214,6 +220,8 @@ public partial class MainWindow : Window
         ViewLoader.MainBounds(this);
         try { NativeMethods.ApplyChrome(this); } catch { }
 
+        if (_mode != MainWindowMode.Normal) return;
+
         AddTimer(500, () =>
         {
             try { _ = DiagnosticsService.RunAsync(true); Log.Write(Loc.Get("Log_InitialDiag")); }
@@ -292,6 +300,19 @@ public partial class MainWindow : Window
         };
         btnClose.Click += (_, _) => Close();
 
+        if (_mode == MainWindowMode.Offline)
+        {
+            btnSideManual.Click += (_, _) => ManualWindow.Show(this);
+            btnSideExt.Click += (_, _) => ExtensionsWindow.Show(this);
+            chkAdvanced.Checked += (_, _) => SetModeUI(true);
+            chkAdvanced.Unchecked += (_, _) => SetModeUI(false);
+            DisableUnreviewedControls(Content,
+                new HashSet<Control> { btnMin, btnMax, btnClose, btnSideManual, btnSideExt, chkAdvanced });
+            return;
+        }
+
+        if (_mode == MainWindowMode.Verification) return;
+
         btnCheckUpdate.Click += async (_, _) => await UpdateService.CheckAsync(true);
         btnUpdateBadge.Click += async (_, _) => await UpdateService.BadgeClickedAsync();
 
@@ -368,6 +389,20 @@ public partial class MainWindow : Window
         btnAnalyzeUpdatesAdv.Click += async (_, _) => await RepairOps.AnalyzeUpdatesAsync();
         btnDeleteLockedFileAdv.Click += async (_, _) => await CleanupOps.DeleteLockedFileAsync();
         btnCleanupDriversAdv.Click += async (_, _) => await CleanupOps.DriversCleanupAsync();
+    }
+
+    private static void DisableUnreviewedControls(object? node, HashSet<Control> allowed)
+    {
+        if (node is not DependencyObject element) return;
+        if (element is Control control && control is System.Windows.Controls.Primitives.ButtonBase or ComboBox &&
+            !allowed.Contains(control))
+        {
+            control.IsEnabled = false;
+            control.ToolTip = Loc.Get("Status_OfflineRestricted");
+            ToolTipService.SetShowOnDisabled(control, true);
+        }
+        foreach (object child in LogicalTreeHelper.GetChildren(element))
+            DisableUnreviewedControls(child, allowed);
     }
 
     // ---------------------------------------------------------------- theme / subcolor
@@ -650,7 +685,7 @@ public partial class MainWindow : Window
             QuickActions.RefreshLabels(this);
             OfficeWindow.RefreshLabels(this);
 
-            Ui.SetStatus(Loc.Get("Status_Ready"));
+            Ui.SetStatus(Loc.Get(_mode == MainWindowMode.Offline ? "Status_OfflineRestricted" : "Status_Ready"));
         }
         catch (Exception ex)
         {

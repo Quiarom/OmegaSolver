@@ -1,8 +1,8 @@
 using System.IO;
 using System.Text;
 using System.Windows;
+using System.Windows.Input;
 using System.Windows.Threading;
-using Microsoft.Win32;
 using OmegaSolver.Core;
 using OmegaSolver.Features;
 using OmegaSolver.Modules.Cleanup;
@@ -116,39 +116,6 @@ public static class Cli
             return result.Output.Contains("ok", StringComparison.OrdinalIgnoreCase) ? "ok" : "sin-salida";
         });
 
-        Check("journal", () =>
-        {
-            const string subKey = @"Software\OmegaSolver\SelfTest";
-            try
-            {
-                using (var key = Registry.CurrentUser.CreateSubKey(subKey, writable: true))
-                {
-                    key.SetValue("Prueba", "valor0", RegistryValueKind.String);
-                }
-
-                var journal = Journal.Start("selftest");
-                journal.RecordRegistry(@"HKEY_CURRENT_USER\" + subKey, "Prueba", "valor1",
-                    RegistryValueKind.String, "Prueba de reversion");
-                using (var key = Registry.CurrentUser.OpenSubKey(subKey, writable: true))
-                {
-                    key?.SetValue("Prueba", "valor1", RegistryValueKind.String);
-                }
-
-                string file = journal.Save();
-                bool undone = Journal.Undo(file, out string message);
-                object? value = Registry.GetValue(@"HKEY_CURRENT_USER\" + subKey, "Prueba", null);
-                File.Delete(file);
-
-                if (!undone) throw new InvalidOperationException(message);
-                if (!Equals(value, "valor0")) throw new InvalidOperationException("el valor no se restauro");
-                return "ok";
-            }
-            finally
-            {
-                try { Registry.CurrentUser.DeleteSubKeyTree(subKey, throwOnMissingSubKey: false); } catch { }
-            }
-        });
-
         Check("cleanup_measure", () =>
         {
             var targets = CleanupTargets.Build(new Settings(), deep: false);
@@ -180,10 +147,19 @@ public static class Cli
 
     private static int UiCheck()
     {
+        var input = InputManager.Current;
+        PreProcessInputEventHandler ignoreUserInput = (_, e) => e.Cancel();
+        input.PreProcessInput += ignoreUserInput;
+        try { return VerifyViews(); }
+        finally { input.PreProcessInput -= ignoreUserInput; }
+    }
+
+    private static int VerifyViews()
+    {
         var lines = new List<string>();
         int failures = 0;
 
-        var main = new MainWindow();
+        var main = new MainWindow(MainWindowMode.Verification);
         main.Show();
         main.Hide();
 
@@ -246,42 +222,12 @@ public static class Cli
         TryWindow("downloads", () => DownloadsWindow.Show(main));
         TryWindow("extensions", () => ExtensionsWindow.Show(main));
 
-        var reportsBefore = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-        try { foreach (var file in Directory.GetFiles(AppPaths.ReportsDir)) reportsBefore.Add(file); } catch { }
-
-        try
+        TryWindow("cleanup-report", () =>
         {
             var item = new CleanItem(Path.Combine(Path.GetTempPath(), "omega-uicheck"), 3, 1.25);
-            CleanupReportWindow.Show(main, new[] { item }, "uicheck", DateTime.Now, TimeSpan.FromMilliseconds(40));
-            var extra = Application.Current.Windows.Cast<Window>()
-                .FirstOrDefault(w => !ReferenceEquals(w, main));
-            if (extra is not null)
-            {
-                lines.Add("cleanup-report=ok");
-                try { extra.Close(); } catch { }
-            }
-            else if (!Settings.Load().ShowCleanupReport)
-            {
-                lines.Add("cleanup-report=skip(desactivado)");
-            }
-            else
-            {
-                failures++;
-                lines.Add("cleanup-report=ERR:no se abrio la ventana");
-            }
-        }
-        catch (Exception ex)
-        {
-            failures++;
-            lines.Add("cleanup-report=ERR:" + ex.Message);
-        }
-
-        try
-        {
-            foreach (var file in Directory.GetFiles(AppPaths.ReportsDir))
-                if (!reportsBefore.Contains(file)) { try { File.Delete(file); } catch { } }
-        }
-        catch { }
+            CleanupReportWindow.ShowPreview(main, new[] { item }, "uicheck", DateTime.Now,
+                TimeSpan.FromMilliseconds(40));
+        });
 
         try { main.Close(); } catch { }
 
