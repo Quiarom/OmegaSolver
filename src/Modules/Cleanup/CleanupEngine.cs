@@ -245,8 +245,8 @@ public static class CleanupEngine
         {
             if (isCustom)
             {
-                return CleanupTargets.IsWithin(path, AppPaths.StateDir) ||
-                    CleanupTargets.IsWithin(path, Path.Combine(Path.GetTempPath(), ".net"));
+                return IsProtectedCustomPath(path, AppPaths.StateDir,
+                    AppPaths.IsPortable ? Path.GetDirectoryName(AppInfo.ExePath) : null);
             }
 
             string normalized = path.ToLowerInvariant();
@@ -264,5 +264,12 @@ public static class CleanupEngine
         {
             return true;
         }
+    }
+
+    internal static bool IsProtectedCustomPath(string path, string stateDir, string? portableDir)
+    {
+        return (portableDir is not null && CleanupTargets.IsWithin(path, portableDir)) ||
+            CleanupTargets.IsWithin(path, stateDir) ||
+            CleanupTargets.IsWithin(path, Path.Combine(Path.GetTempPath(), ".net"));
     }
 }

@@ -57,6 +57,32 @@ public class CustomCleanupEngineTests
         public void Report(string value) => action();
     }
 
+    [Theory]
+    [InlineData("portable.flag", true)]
+    [InlineData("OmegaSolver.dll", true)]
+    [InlineData(@"OmegaSolver-data\settings.json", true)]
+    [InlineData(@"..\portable-neighbor\test.txt", false)]
+    public void PortableInstallProtectionUsesTheDirectoryBoundary(string relativePath, bool expected)
+    {
+        using var fixture = new TestDirectory();
+        string installDir = Path.Combine(fixture.Path, "portable-app");
+        string stateDir = Path.Combine(installDir, "OmegaSolver-data");
+        string path = Path.GetFullPath(Path.Combine(installDir, relativePath));
+
+        Assert.Equal(expected, CleanupEngine.IsProtectedCustomPath(path, stateDir, installDir));
+    }
+
+    [Fact]
+    public void PortableInstallDirectoryCanBeADriveRoot()
+    {
+        string installDir = Path.GetPathRoot(Path.GetTempPath())!;
+        string stateDir = Path.Combine(installDir, "OmegaSolver-data");
+        string path = Path.Combine(installDir, "portable.flag");
+
+        Assert.True(CleanupEngine.IsProtectedCustomPath(path, stateDir, installDir));
+        Assert.False(CleanupEngine.IsProtectedCustomPath(path, stateDir, null));
+    }
+
     private sealed class TestDirectory : IDisposable
     {
         public string Path { get; } = Directory.CreateTempSubdirectory("cleanup-engine-test-").FullName;
