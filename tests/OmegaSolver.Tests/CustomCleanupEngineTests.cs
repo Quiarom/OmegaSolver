@@ -62,14 +62,18 @@ public class CustomCleanupEngineTests
     [InlineData("OmegaSolver.dll", true)]
     [InlineData(@"OmegaSolver-data\settings.json", true)]
     [InlineData(@"..\portable-neighbor\test.txt", false)]
-    public void PortableInstallProtectionUsesTheDirectoryBoundary(string relativePath, bool expected)
+    [InlineData(@"cache\System.Management.dll", false)]
+    [InlineData(@"runtimes\win\lib\net10.0\System.Management.dll", true)]
+    [InlineData(@"runtimes\another-tool.dll", false)]
+    public void PortableInstallProtectionUsesExactAppPaths(string relativePath, bool expected)
     {
         using var fixture = new TestDirectory();
         string installDir = Path.Combine(fixture.Path, "portable-app");
         string stateDir = Path.Combine(installDir, "OmegaSolver-data");
         string path = Path.GetFullPath(Path.Combine(installDir, relativePath));
 
-        Assert.Equal(expected, CleanupEngine.IsProtectedCustomPath(path, stateDir, installDir));
+        string exePath = Path.Combine(installDir, "OmegaSolver.exe");
+        Assert.Equal(expected, CleanupEngine.IsProtectedCustomPath(path, stateDir, exePath));
     }
 
     [Fact]
@@ -78,9 +82,39 @@ public class CustomCleanupEngineTests
         string installDir = Path.GetPathRoot(Path.GetTempPath())!;
         string stateDir = Path.Combine(installDir, "OmegaSolver-data");
         string path = Path.Combine(installDir, "portable.flag");
+        string exePath = Path.Combine(installDir, "OmegaSolver.exe");
 
-        Assert.True(CleanupEngine.IsProtectedCustomPath(path, stateDir, installDir));
+        Assert.True(CleanupEngine.IsProtectedCustomPath(path, stateDir, exePath));
         Assert.False(CleanupEngine.IsProtectedCustomPath(path, stateDir, null));
+        Assert.True(CleanupEngine.IsProtectedCustomPath(Path.Combine(stateDir, "settings.json"), stateDir, exePath));
+        Assert.False(CleanupEngine.IsProtectedCustomPath(Path.Combine(installDir, "OtherTool", "cache.bin"), stateDir, exePath));
+    }
+
+    [Fact]
+    public async Task PortableCleanupDeletesSiblingCacheAndKeepsAppFiles()
+    {
+        using var fixture = new TestDirectory();
+        string installDir = Directory.CreateDirectory(Path.Combine(fixture.Path, "shared")).FullName;
+        string stateDir = Directory.CreateDirectory(Path.Combine(installDir, "OmegaSolver-data")).FullName;
+        string cacheDir = Directory.CreateDirectory(Path.Combine(installDir, "other-tool-cache")).FullName;
+        string exePath = Path.Combine(installDir, "renamed.exe");
+        string flag = Path.Combine(installDir, "portable.flag");
+        string settings = Path.Combine(stateDir, "settings.json");
+        string cache = Path.Combine(cacheDir, "cache.bin");
+        foreach (string file in new[] { exePath, flag, settings, cache })
+            File.WriteAllText(file, "fixture");
+        var target = CleanupTargets.Build(new Settings { CustomCleanPaths = [fixture.Path] }, deep: false)
+            .Single(entry => entry.Path == fixture.Path);
+
+        var report = await CleanupEngine.RunAsync([target], null,
+            path => CleanupEngine.IsProtectedCustomPath(path, stateDir, exePath), CancellationToken.None);
+
+        Assert.Empty(report.Errors);
+        Assert.Equal(1, report.FilesDeleted);
+        Assert.False(Directory.Exists(cacheDir));
+        Assert.True(File.Exists(exePath));
+        Assert.True(File.Exists(flag));
+        Assert.True(File.Exists(settings));
     }
 
     private sealed class TestDirectory : IDisposable

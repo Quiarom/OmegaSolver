@@ -190,9 +190,8 @@ public static class CleanupTargets
         if (string.IsNullOrWhiteSpace(path) || string.IsNullOrWhiteSpace(parent)) return false;
         path = Path.TrimEndingDirectorySeparator(path);
         parent = Path.TrimEndingDirectorySeparator(parent);
-        string prefix = Path.EndsInDirectorySeparator(parent) ? parent : parent + Path.DirectorySeparatorChar;
         return string.Equals(path, parent, StringComparison.OrdinalIgnoreCase) ||
-            path.StartsWith(prefix, StringComparison.OrdinalIgnoreCase);
+            path.StartsWith(parent + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase);
     }
 
     private static bool IsCanonicalDirectory(string path)

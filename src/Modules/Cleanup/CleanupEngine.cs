@@ -16,6 +16,16 @@ public sealed class CleanupReport
 
 public static class CleanupEngine
 {
+    private static readonly HashSet<string> PortableFiles = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "portable.flag",
+        "OmegaSolver.dll",
+        "OmegaSolver.deps.json",
+        "OmegaSolver.runtimeconfig.json",
+        "System.Management.dll",
+        @"runtimes\win\lib\net10.0\System.Management.dll"
+    };
+
     // Se recorre a mano: con RecurseSubdirectories .NET puede entrar en
     // junctions y borrar fuera de la carpeta objetivo.
     private static readonly EnumerationOptions FlatEnumeration = new()
@@ -27,9 +37,16 @@ public static class CleanupEngine
         MatchType = MatchType.Simple
     };
 
-    public static async Task<CleanupReport> RunAsync(
+    public static Task<CleanupReport> RunAsync(
         IEnumerable<CleanupTarget> targets,
         IProgress<string>? progress,
+        CancellationToken cancellationToken) =>
+        RunAsync(targets, progress, IsProtectedCustomPath, cancellationToken);
+
+    internal static async Task<CleanupReport> RunAsync(
+        IEnumerable<CleanupTarget> targets,
+        IProgress<string>? progress,
+        Func<string, bool> protectedCustomPath,
         CancellationToken cancellationToken)
     {
         var report = new CleanupReport();
@@ -39,7 +56,7 @@ public static class CleanupEngine
             cancellationToken.ThrowIfCancellationRequested();
             try
             {
-                await Task.Run(() => CleanTarget(target, report, progress, cancellationToken), cancellationToken)
+                await Task.Run(() => CleanTarget(target, report, progress, protectedCustomPath, cancellationToken), cancellationToken)
                     .ConfigureAwait(false);
             }
             catch (OperationCanceledException)
@@ -73,7 +90,8 @@ public static class CleanupEngine
                 if (!directory.Exists) continue;
 
                 var allDirs = new List<DirectoryInfo>();
-                foreach (FileInfo file in EnumerateFiles(directory, allDirs, target.IsCustom, cancellationToken))
+                foreach (FileInfo file in EnumerateFiles(directory, allDirs,
+                             target.IsCustom ? IsProtectedCustomPath : null, cancellationToken))
                 {
                     try
                     {
@@ -99,6 +117,7 @@ public static class CleanupEngine
         CleanupTarget target,
         CleanupReport report,
         IProgress<string>? progress,
+        Func<string, bool> protectedCustomPath,
         CancellationToken cancellationToken)
     {
         using var directoryLease = target.IsCustom ? CleanupTargets.LockCustomDirectory(target.Path) : null;
@@ -115,7 +134,8 @@ public static class CleanupEngine
         var allDirs = new List<DirectoryInfo>();
         int processed = 0;
 
-        foreach (FileInfo file in EnumerateFiles(directory, allDirs, target.IsCustom, cancellationToken))
+        foreach (FileInfo file in EnumerateFiles(directory, allDirs,
+                     target.IsCustom ? protectedCustomPath : null, cancellationToken))
         {
             if (TryDeleteFile(file, out long length))
             {
@@ -156,7 +176,7 @@ public static class CleanupEngine
     private static IEnumerable<FileInfo> EnumerateFiles(
         DirectoryInfo root,
         List<DirectoryInfo> allDirectories,
-        bool isCustom,
+        Func<string, bool>? protectedCustomPath,
         CancellationToken cancellationToken)
     {
         var stack = new Stack<DirectoryInfo>();
@@ -179,7 +199,7 @@ public static class CleanupEngine
             {
                 cancellationToken.ThrowIfCancellationRequested();
 
-                if (Protected(entry.FullName, isCustom)) continue;
+                if (Protected(entry.FullName, protectedCustomPath)) continue;
 
                 FileInfo? file = null;
                 DirectoryInfo? subdirectory = null;
@@ -239,15 +259,11 @@ public static class CleanupEngine
         return false;
     }
 
-    private static bool Protected(string path, bool isCustom)
+    private static bool Protected(string path, Func<string, bool>? protectedCustomPath)
     {
         try
         {
-            if (isCustom)
-            {
-                return IsProtectedCustomPath(path, AppPaths.StateDir,
-                    AppPaths.IsPortable ? Path.GetDirectoryName(AppInfo.ExePath) : null);
-            }
+            if (protectedCustomPath is not null) return protectedCustomPath(path);
 
             string normalized = path.ToLowerInvariant();
             string temp = Path.GetTempPath().TrimEnd('\\').ToLowerInvariant();
@@ -266,10 +282,20 @@ public static class CleanupEngine
         }
     }
 
-    internal static bool IsProtectedCustomPath(string path, string stateDir, string? portableDir)
+    private static bool IsProtectedCustomPath(string path) =>
+        IsProtectedCustomPath(path, AppPaths.StateDir, AppPaths.IsPortable ? AppInfo.ExePath : null);
+
+    internal static bool IsProtectedCustomPath(string path, string stateDir, string? portableExePath)
     {
-        return (portableDir is not null && CleanupTargets.IsWithin(path, portableDir)) ||
-            CleanupTargets.IsWithin(path, stateDir) ||
-            CleanupTargets.IsWithin(path, Path.Combine(Path.GetTempPath(), ".net"));
+        if (CleanupTargets.IsWithin(path, stateDir) ||
+            CleanupTargets.IsWithin(path, Path.Combine(Path.GetTempPath(), ".net")))
+            return true;
+
+        string? portableDir = Path.GetDirectoryName(portableExePath);
+        if (string.IsNullOrEmpty(portableDir)) return false;
+
+        string relativePath = Path.GetRelativePath(portableDir, path);
+        return string.Equals(relativePath, Path.GetFileName(portableExePath), StringComparison.OrdinalIgnoreCase) ||
+            PortableFiles.Contains(relativePath);
     }
 }
