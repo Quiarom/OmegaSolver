@@ -65,6 +65,16 @@ public class CustomCleanupEngineTests
     [InlineData(@"cache\System.Management.dll", false)]
     [InlineData(@"runtimes\win\lib\net10.0\System.Management.dll", true)]
     [InlineData(@"runtimes\another-tool.dll", false)]
+    [InlineData("unins000.exe", true)]
+    [InlineData("UNINS271.DAT", true)]
+    [InlineData("unins999.msg", true)]
+    [InlineData("unins00.exe", false)]
+    [InlineData("unins0000.exe", false)]
+    [InlineData("unins00x.exe", false)]
+    [InlineData("unins٠٠٠.exe", false)]
+    [InlineData("unins000.exe.bak", false)]
+    [InlineData("unins000.log", false)]
+    [InlineData(@"cache\unins000.exe", false)]
     public void PortableInstallProtectionUsesExactAppPaths(string relativePath, bool expected)
     {
         using var fixture = new TestDirectory();

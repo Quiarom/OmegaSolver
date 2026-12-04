@@ -1,4 +1,5 @@
 using System.IO;
+using System.Text.RegularExpressions;
 using OmegaSolver.Core;
 
 namespace OmegaSolver.Modules.Cleanup;
@@ -25,6 +26,9 @@ public static class CleanupEngine
         "System.Management.dll",
         @"runtimes\win\lib\net10.0\System.Management.dll"
     };
+
+    private static readonly Regex InnoUninstallerFile = new(
+        @"\Aunins[0-9]{3}\.(?:exe|dat|msg)\z", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
 
     // Se recorre a mano: con RecurseSubdirectories .NET puede entrar en
     // junctions y borrar fuera de la carpeta objetivo.
@@ -296,6 +300,6 @@ public static class CleanupEngine
 
         string relativePath = Path.GetRelativePath(portableDir, path);
         return string.Equals(relativePath, Path.GetFileName(portableExePath), StringComparison.OrdinalIgnoreCase) ||
-            PortableFiles.Contains(relativePath);
+            PortableFiles.Contains(relativePath) || InnoUninstallerFile.IsMatch(relativePath);
     }
 }
