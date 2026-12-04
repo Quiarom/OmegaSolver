@@ -125,6 +125,8 @@ public static class Cli
         });
 
         Check("sha256", () => AppInfo.Sha256Of(AppInfo.ExePath));
+        if (string.Equals(Path.GetFileName(Environment.ProcessPath), "OmegaSolver.exe", StringComparison.OrdinalIgnoreCase))
+            Check("qa_hosted_selftest", () => throw new InvalidOperationException("Intentional QA selftest failure."));
 
         lines.Add($"elapsed_ms={total.ElapsedMilliseconds}");
         string result = failures > 0
