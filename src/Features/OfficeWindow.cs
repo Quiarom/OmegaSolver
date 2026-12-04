@@ -273,6 +273,7 @@ public static class OfficeWindow
 
                 if (new FileInfo(download).Length <= 1000000) continue;
 
+                File.Delete(setup);
                 var startInfo = new ProcessStartInfo(download, "/quiet /extract:\"" + odtDir + "\"")
                 {
                     UseShellExecute = false,
