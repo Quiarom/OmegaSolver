@@ -33,7 +33,8 @@ internal static class FtpsTransfer
                 client.LastReply.Code is not ("226" or "250"))
                 throw new IOException("El servidor no confirmó la subida del archivo.");
 
-            if (client.GetFileSize(stagedPath) != sourceLength)
+            long remoteLength = client.GetFileSize(stagedPath);
+            if (remoteLength >= 0 && remoteLength != sourceLength)
                 throw new IOException("No se pudo verificar que el archivo remoto esté completo.");
 
             try
