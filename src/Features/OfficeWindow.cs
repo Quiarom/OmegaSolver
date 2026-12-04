@@ -1,6 +1,7 @@
 using System.Diagnostics;
 using System.IO;
 using System.Net.Http;
+using System.Security;
 using System.Text;
 using System.Windows;
 using System.Windows.Controls;
@@ -210,6 +211,7 @@ public static class OfficeWindow
     private static async Task<OfResult> WorkerAsync(OfOptions options, IProgress<string> progress, CancellationToken token)
     {
         OfResult Fail(string stage, int code, string message) => new(false, stage, code, message);
+        static bool IsFileSystemError(Exception ex) => ex is IOException or UnauthorizedAccessException or SecurityException;
 
         progress.Report("Comprobando Windows y opciones...");
         int major = Environment.OSVersion.Version.Major;
@@ -223,11 +225,30 @@ public static class OfficeWindow
             return Fail("validacion", 3, "No se pudo detectar la version de Windows.");
 
         // ---- 1) asegurar la Office Deployment Tool ----
-        using var workspace = OfficeWorkspace.Create();
-        string odtDir = workspace.DirectoryPath;
+        OfficeWorkspace workspace;
+        try
+        {
+            workspace = OfficeWorkspace.Create();
+        }
+        catch (Exception ex) when (IsFileSystemError(ex))
+        {
+            return Fail("odt", 5, "No se pudo crear la carpeta segura de Office en Archivos de programa. " +
+                "Comprueba que la carpeta esté disponible y que OmegaSolver se ejecute como administrador.");
+        }
+
+        using var workspaceScope = workspace;
+        string odtDir = workspaceScope.DirectoryPath;
         string sourceDir = Path.Combine(odtDir, "OfficeFiles");
         string setup = Path.Combine(odtDir, "setup.exe");
-        Directory.CreateDirectory(sourceDir);
+        try
+        {
+            Directory.CreateDirectory(sourceDir);
+        }
+        catch (Exception ex) when (IsFileSystemError(ex))
+        {
+            return Fail("odt", 6, "No se pudo crear la carpeta para los archivos de Office. " +
+                "Comprueba los permisos y el espacio disponible en disco.");
+        }
 
         progress.Report("Descargando Office Deployment Tool (Microsoft)...");
         var urls = new[]
@@ -302,7 +323,15 @@ public static class OfficeWindow
         xml.Append("</Configuration>");
 
         string configPath = Path.Combine(odtDir, "omega-office-config.xml");
-        await File.WriteAllTextAsync(configPath, xml.ToString(), new UTF8Encoding(false), token);
+        try
+        {
+            await File.WriteAllTextAsync(configPath, xml.ToString(), new UTF8Encoding(false), token);
+        }
+        catch (Exception ex) when (IsFileSystemError(ex))
+        {
+            return Fail("configuracion", 7, "No se pudo guardar la configuración de Office. " +
+                "Comprueba los permisos y el espacio disponible en disco.");
+        }
 
         // ---- 3) descarga de Office (setup.exe /download) ----
         progress.Report("Descargando Office desde los servidores de Microsoft (puede tardar mucho segun la conexion)...");

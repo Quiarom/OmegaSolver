@@ -1,9 +1,6 @@
 using System.IO;
-using System.Runtime.CompilerServices;
 using System.Security.AccessControl;
 using System.Security.Principal;
-
-[assembly: InternalsVisibleTo("OmegaSolver.Tests")]
 
 namespace OmegaSolver.Features;
 
