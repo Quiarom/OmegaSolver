@@ -25,4 +25,12 @@ public class FtpsTransferTests
         Assert.True(client.Config.DataConnectionEncryption);
         Assert.False(client.Config.ValidateAnyCertificate);
     }
+
+    [Fact]
+    public void FtpClientUsesDataChannelShutdownHandling()
+    {
+        using var client = FtpsTransfer.CreateClient("localhost", 2121, new NetworkCredential("anonymous", ""));
+
+        Assert.NotNull(client.Config.CustomStream);
+    }
 }

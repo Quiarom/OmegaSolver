@@ -14,7 +14,8 @@ internal static class FtpsTransfer
             EncryptionMode = FtpEncryptionMode.Explicit,
             DataConnectionEncryption = true,
             SslProtocols = SslProtocols.Tls12 | SslProtocols.Tls13,
-            ValidateAnyCertificate = false
+            ValidateAnyCertificate = false,
+            CustomStream = typeof(FtpsTlsStream)
         }) { Encoding = Encoding.UTF8 };
 
     internal static void UploadFile(FtpClient client, string remotePath, string localFile)
