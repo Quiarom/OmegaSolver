@@ -475,8 +475,7 @@ public static class ShareWindow
 
             var baseSegments = path.Trim('/').Split('/')
                 .Where(s => !string.IsNullOrWhiteSpace(s)).ToArray();
-            string basePath = "/" + string.Join("/", baseSegments);
-            LogLine(Loc.Get("Share_FtpMode", $"ftp://{remoteIp}:{portNumber}{basePath}"));
+            LogLine(Loc.Get("Share_FtpMode", $"ftp://{remoteIp}:{portNumber}/{string.Join("/", baseSegments)}"));
 
             var credentials = new NetworkCredential(user, pass);
 
@@ -492,15 +491,11 @@ public static class ShareWindow
             {
                 using var client = FtpsTransfer.CreateClient(remoteIp, portNumber, credentials);
                 var knownDirs = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-                string currentDir = "";
+                string basePath;
                 try
                 {
                     client.Connect();
-                    foreach (var segment in baseSegments)
-                    {
-                        currentDir += "/" + segment;
-                        FtpsTransfer.EnsureDirectory(client, currentDir, knownDirs);
-                    }
+                    basePath = FtpsTransfer.EnsureDestination(client, baseSegments, knownDirs);
                 }
                 catch (Exception ex) when (ex is FtpException or AuthenticationException or IOException or SocketException)
                 {
@@ -522,7 +517,7 @@ public static class ShareWindow
 
                         if (segments.Length > 1)
                         {
-                            string dirPath = basePath.TrimEnd('/');
+                            string dirPath = basePath;
                             for (int i = 0; i < segments.Length - 1; i++)
                             {
                                 dirPath += "/" + segments[i];
@@ -530,7 +525,7 @@ public static class ShareWindow
                             }
                         }
 
-                        string targetPath = basePath.TrimEnd('/') + "/" + string.Join("/", segments);
+                        string targetPath = basePath + "/" + string.Join("/", segments);
                         FtpsTransfer.UploadFile(client, targetPath, file);
                         ok++;
                         LogLine("   OK: " + relative);

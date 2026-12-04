@@ -22,6 +22,17 @@ internal static class FtpsTransfer
             throw new IOException("El servidor no confirmó la subida del archivo.");
     }
 
+    internal static string EnsureDestination(FtpClient client, IEnumerable<string> segments, HashSet<string> known)
+    {
+        string path = client.GetWorkingDirectory().TrimEnd('/');
+        foreach (string segment in segments)
+        {
+            path += "/" + segment;
+            EnsureDirectory(client, path, known);
+        }
+        return path;
+    }
+
     internal static void EnsureDirectory(FtpClient client, string remotePath, HashSet<string> known)
     {
         if (known.Contains(remotePath)) return;
