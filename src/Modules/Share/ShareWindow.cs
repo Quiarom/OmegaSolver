@@ -3,12 +3,13 @@ using System.IO;
 using System.Net;
 using System.Net.NetworkInformation;
 using System.Net.Sockets;
-using System.Text;
+using System.Security.Authentication;
 using System.Text.RegularExpressions;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
 using System.Windows.Threading;
+using FluentFTP.Exceptions;
 using OmegaSolver.Core;
 using OmegaSolver.UI;
 
@@ -219,7 +220,6 @@ public static class ShareWindow
         {
             bool smbAuthenticated = false;
             string? unc = null;
-            WebClient? client = null;
             bool started = false;
             try
             {
@@ -256,7 +256,7 @@ public static class ShareWindow
                 }
                 else
                 {
-                    client = await RunFtpAsync(remoteIp, localDir, send);
+                    await RunFtpAsync(remoteIp, localDir, send);
                 }
             }
             catch (Exception ex)
@@ -276,7 +276,6 @@ public static class ShareWindow
                     }
                     catch { }
                 }
-                try { client?.Dispose(); } catch { }
                 if (started) _start.IsEnabled = true;
             }
         }
@@ -444,12 +443,12 @@ public static class ShareWindow
             }
         }
 
-        private async Task<WebClient?> RunFtpAsync(string remoteIp, string localDir, bool send)
+        private async Task RunFtpAsync(string remoteIp, string localDir, bool send)
         {
             if (!send)
             {
                 LogLine(Loc.Get("Share_FtpDownload_NotSupported"));
-                return null;
+                return;
             }
 
             string port = (_ftpPort.Text ?? "").Trim();
@@ -457,55 +456,59 @@ public static class ShareWindow
             if (!int.TryParse(port, out int portNumber) || portNumber < 1 || portNumber > 65535)
             {
                 LogLine("Puerto FTP no valido. Introduce un numero entre 1 y 65535.");
-                return null;
+                return;
             }
 
             string path = (_ftpPath.Text ?? "").Trim();
             if (string.IsNullOrWhiteSpace(path)) path = "/";
             if (!path.StartsWith('/')) path = "/" + path;
-            if (Regex.IsMatch(path, @"[\r\n?#]") ||
+            if (Regex.IsMatch(path, @"[\r\n?#\\]") ||
                 path.Split('/').Any(segment => segment == ".."))
             {
-                LogLine("Ruta FTP no valida. No uses saltos de linea, consultas ni segmentos ..");
-                return null;
+                LogLine("Ruta FTP no valida. No uses barras inversas, saltos de linea, consultas ni segmentos ..");
+                return;
             }
 
             string user = (_ftpUser.Text ?? "").Trim();
             string pass = _ftpPass.Password;
             if (string.IsNullOrWhiteSpace(user)) user = "anonymous";
 
-            string root = "ftp://" + remoteIp + ":" + portNumber;
             var baseSegments = path.Trim('/').Split('/')
-                .Where(s => !string.IsNullOrWhiteSpace(s))
-                .Select(Uri.EscapeDataString).ToList();
-            string baseUrl = root;
-            if (baseSegments.Count > 0) baseUrl += "/" + string.Join("/", baseSegments);
-            LogLine(Loc.Get("Share_FtpMode", baseUrl));
+                .Where(s => !string.IsNullOrWhiteSpace(s)).ToArray();
+            string basePath = "/" + string.Join("/", baseSegments);
+            LogLine(Loc.Get("Share_FtpMode", $"ftp://{remoteIp}:{portNumber}{basePath}"));
 
-#pragma warning disable SYSLIB0014
-            var client = new WebClient { Encoding = Encoding.UTF8 };
-            client.Credentials = new NetworkCredential(user, pass);
-#pragma warning restore SYSLIB0014
+            var credentials = new NetworkCredential(user, pass);
 
             var files = Directory.GetFiles(localDir, "*", SearchOption.AllDirectories);
             LogLine(Loc.Get("Share_Uploading", files.Length));
             if (files.Length == 0)
             {
                 LogLine("No se encontraron archivos en la carpeta local para subir.");
-                return client;
+                return;
             }
 
-            var knownDirs = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-            string currentDir = root;
-            foreach (var segment in baseSegments)
-            {
-                currentDir += "/" + segment;
-                EnsureFtpDirectory(currentDir, client.Credentials, knownDirs);
-            }
-
-            int ok = 0, fail = 0;
             await Task.Run(() =>
             {
+                using var client = FtpsTransfer.CreateClient(remoteIp, portNumber, credentials);
+                var knownDirs = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                string currentDir = "";
+                try
+                {
+                    client.Connect();
+                    foreach (var segment in baseSegments)
+                    {
+                        currentDir += "/" + segment;
+                        FtpsTransfer.EnsureDirectory(client, currentDir, knownDirs);
+                    }
+                }
+                catch (Exception ex) when (ex is FtpException or AuthenticationException or IOException or SocketException)
+                {
+                    LogLine(FtpsTransfer.DescribeFailure(ex));
+                    return;
+                }
+
+                int ok = 0, fail = 0;
                 string localRoot = Path.GetFullPath(localDir).TrimEnd('\\', '/');
                 foreach (var file in files)
                 {
@@ -519,55 +522,32 @@ public static class ShareWindow
 
                         if (segments.Length > 1)
                         {
-                            string dirUrl = baseUrl;
+                            string dirPath = basePath.TrimEnd('/');
                             for (int i = 0; i < segments.Length - 1; i++)
                             {
-                                dirUrl += "/" + Uri.EscapeDataString(segments[i]);
-                                EnsureFtpDirectory(dirUrl, client.Credentials, knownDirs);
+                                dirPath += "/" + segments[i];
+                                FtpsTransfer.EnsureDirectory(client, dirPath, knownDirs);
                             }
                         }
 
-                        string encodedRelative = string.Join("/", segments.Select(Uri.EscapeDataString));
-                        string targetUrl = baseUrl.TrimEnd('/') + "/" + encodedRelative;
-                        client.UploadFile(targetUrl, file);
-                        Interlocked.Increment(ref ok);
+                        string targetPath = basePath.TrimEnd('/') + "/" + string.Join("/", segments);
+                        FtpsTransfer.UploadFile(client, targetPath, file);
+                        ok++;
                         LogLine("   OK: " + relative);
                     }
                     catch (Exception ex)
                     {
-                        Interlocked.Increment(ref fail);
-                        LogLine("   Error subiendo " + Path.GetFileName(file) + ": " + ex.Message);
+                        fail++;
+                        string message = ex is FtpException or AuthenticationException
+                            ? FtpsTransfer.DescribeFailure(ex)
+                            : ex.Message;
+                        LogLine("   Error subiendo " + Path.GetFileName(file) + ": " + message);
                     }
                 }
+
+                LogLine("");
+                LogLine(Loc.Get("Share_UploadDone", ok, fail));
             });
-
-            LogLine("");
-            LogLine(Loc.Get("Share_UploadDone", ok, fail));
-            return client;
-        }
-
-        private static void EnsureFtpDirectory(string directoryUrl, ICredentials credentials, HashSet<string> known)
-        {
-            lock (known)
-            {
-                if (!known.Add(directoryUrl)) return;
-            }
-#pragma warning disable SYSLIB0014
-            try
-            {
-                var request = (FtpWebRequest)WebRequest.Create(directoryUrl);
-                request.Method = WebRequestMethods.Ftp.MakeDirectory;
-                request.Credentials = credentials;
-                request.UseBinary = true;
-                request.KeepAlive = false;
-                using var response = request.GetResponse();
-            }
-            catch (WebException)
-            {
-                // El directorio remoto ya existe (550): la subida determinara si es escribible.
-            }
-            catch { }
-#pragma warning restore SYSLIB0014
         }
 
         // ------------------------------------------------------------- helpers
