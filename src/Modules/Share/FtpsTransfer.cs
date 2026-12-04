@@ -18,7 +18,7 @@ internal static class FtpsTransfer
 
     internal static void UploadFile(FtpClient client, string remotePath, string localFile)
     {
-        if (client.UploadFile(localFile, remotePath, FtpRemoteExists.Overwrite) != FtpStatus.Success)
+        if (client.UploadFile(localFile, remotePath, FtpRemoteExists.OverwriteInPlace) != FtpStatus.Success)
             throw new IOException("El servidor no confirmó la subida del archivo.");
     }
 
