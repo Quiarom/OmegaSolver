@@ -456,26 +456,12 @@ public static class CleanupOps
 
         foreach (var raw in configured)
         {
-            if (string.IsNullOrWhiteSpace(raw)) continue;
-            string full;
-            try { full = Path.GetFullPath(raw.Trim().Trim('"')); }
-            catch { continue; }
-            if (string.IsNullOrWhiteSpace(full)) continue;
-            if (!Directory.Exists(full)) continue;
-            if (SystemTools.IsDriveRoot(full)) continue;
+            if (!CleanupTargets.TryGetSafeCustomPath(raw, out string full)) continue;
 
             progress?.Report("Limpiando: " + full);
-            var item = Measure(full);
-            SystemTools.TakeOwnership(full);
-            try
-            {
-                foreach (var entry in Directory.EnumerateFileSystemEntries(full))
-                {
-                    try { SystemTools.DeletePath(entry); } catch { }
-                }
-            }
-            catch { }
-            items.Add(item);
+            var report = CleanupEngine.RunAsync(
+                new[] { new CleanupTarget(full, full, false) }, null, CancellationToken.None).GetAwaiter().GetResult();
+            items.Add(new CleanItem(full, report.FilesDeleted, Math.Round(report.BytesFreed / 1048576d, 2)));
         }
         return items;
     }

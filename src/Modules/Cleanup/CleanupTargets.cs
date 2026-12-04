@@ -1,4 +1,7 @@
 using System.IO;
+using System.Runtime.InteropServices;
+using System.Text;
+using Microsoft.Win32.SafeHandles;
 using OmegaSolver.Core;
 
 namespace OmegaSolver.Modules.Cleanup;
@@ -46,8 +49,8 @@ public static class CleanupTargets
 
         foreach (string custom in settings.CustomCleanPaths)
         {
-            if (IsSafeCustomPath(custom))
-                targets.Add(new CleanupTarget(Path.GetFullPath(custom), "Ruta personalizada: " + custom, deep));
+            if (TryGetSafeCustomPath(custom, out string full))
+                targets.Add(new CleanupTarget(full, "Ruta personalizada: " + custom, deep));
         }
 
         return targets;
@@ -125,25 +128,40 @@ public static class CleanupTargets
         }
     }
 
-    public static bool IsSafeCustomPath(string? path)
+    public static bool IsSafeCustomPath(string? path) => TryGetSafeCustomPath(path, out _);
+
+    internal static bool TryGetSafeCustomPath(string? path, out string fullPath)
     {
+        fullPath = string.Empty;
         if (string.IsNullOrWhiteSpace(path)) return false;
 
         string full;
-        try { full = Path.GetFullPath(path.Trim().Trim('"')); }
-        catch { return false; }
+        try
+        {
+            string input = path.Trim().Trim('"');
+            if (!Path.IsPathFullyQualified(input) || Path.GetPathRoot(input)?.Length != 3)
+                return false;
 
-        if (!Directory.Exists(full)) return false;
+            full = Path.TrimEndingDirectorySeparator(Path.GetFullPath(input));
+        }
+        catch (Exception ex) when (ex is ArgumentException or IOException or NotSupportedException)
+        {
+            return false;
+        }
 
-        string root = Path.GetPathRoot(full) ?? string.Empty;
-        if (string.Equals(full.TrimEnd('\\'), root.TrimEnd('\\'), StringComparison.OrdinalIgnoreCase))
+        if (SystemTools.IsDriveRoot(full) || !Directory.Exists(full) || !IsCanonicalDirectory(full))
             return false;
 
-        string[] blocked =
+        string[] protectedTrees =
         {
             Environment.GetFolderPath(Environment.SpecialFolder.Windows),
             Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles),
-            Environment.GetFolderPath(Environment.SpecialFolder.ProgramFilesX86),
+            Environment.GetFolderPath(Environment.SpecialFolder.ProgramFilesX86)
+        };
+
+        string[] blocked =
+        [
+            .. protectedTrees,
             Environment.GetFolderPath(Environment.SpecialFolder.UserProfile),
             Environment.GetFolderPath(Environment.SpecialFolder.Desktop),
             Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments),
@@ -154,19 +172,44 @@ public static class CleanupTargets
             Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
             Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData),
             Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData)
-        };
+        ];
 
-        string normalized = full.TrimEnd('\\');
-        foreach (string candidate in blocked)
-        {
-            if (string.IsNullOrWhiteSpace(candidate)) continue;
-            string blockedFull = candidate.TrimEnd('\\');
-            if (string.Equals(normalized, blockedFull, StringComparison.OrdinalIgnoreCase)) return false;
-        }
+        if (blocked.Any(candidate => IsWithin(candidate, full)) ||
+            protectedTrees.Any(candidate => IsWithin(full, candidate)))
+            return false;
 
-        string windowsPath = Environment.GetFolderPath(Environment.SpecialFolder.Windows);
-        if (normalized.StartsWith(windowsPath + "\\", StringComparison.OrdinalIgnoreCase)) return false;
-
+        fullPath = full;
         return true;
     }
+
+    private static bool IsWithin(string path, string parent)
+    {
+        if (string.IsNullOrWhiteSpace(path) || string.IsNullOrWhiteSpace(parent)) return false;
+        path = Path.TrimEndingDirectorySeparator(path);
+        parent = Path.TrimEndingDirectorySeparator(parent);
+        return string.Equals(path, parent, StringComparison.OrdinalIgnoreCase) ||
+            path.StartsWith(parent + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase);
+    }
+
+    private static bool IsCanonicalDirectory(string path)
+    {
+        const uint FileFlagBackupSemantics = 0x02000000;
+        string expected = @"\\?\" + path;
+        using var handle = CreateFileW(expected, 0, FileShare.ReadWrite | FileShare.Delete, 0,
+            FileMode.Open, FileFlagBackupSemantics, 0);
+        if (handle.IsInvalid) return false;
+
+        var resolved = new StringBuilder(expected.Length + 1);
+        uint length = GetFinalPathNameByHandleW(handle, resolved, (uint)resolved.Capacity, 0);
+        return length == expected.Length &&
+            string.Equals(resolved.ToString(), expected, StringComparison.OrdinalIgnoreCase);
+    }
+
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode, ExactSpelling = true)]
+    private static extern SafeFileHandle CreateFileW(string fileName, uint access, FileShare shareMode,
+        nint securityAttributes, FileMode creationDisposition, uint flags, nint template);
+
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode, ExactSpelling = true)]
+    private static extern uint GetFinalPathNameByHandleW(SafeFileHandle handle, StringBuilder path,
+        uint pathLength, uint flags);
 }

@@ -113,7 +113,8 @@ public static class AutoClean
             }
             catch { }
             foreach (var path in settings.CustomCleanPaths)
-                if (!string.IsNullOrWhiteSpace(path)) targets.Add(new CleanupTarget(path, path, false));
+                if (CleanupTargets.TryGetSafeCustomPath(path, out string full))
+                    targets.Add(new CleanupTarget(full, full, false));
 
             if (settings.AutoCleanBrowsers)
             {
