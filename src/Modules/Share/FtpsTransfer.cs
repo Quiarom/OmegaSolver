@@ -1,6 +1,7 @@
 using System.IO;
 using System.Net;
 using System.Security.Authentication;
+using System.Text;
 using FluentFTP;
 
 namespace OmegaSolver.Modules.Share;
@@ -14,7 +15,7 @@ internal static class FtpsTransfer
             DataConnectionEncryption = true,
             SslProtocols = SslProtocols.Tls12 | SslProtocols.Tls13,
             ValidateAnyCertificate = false
-        });
+        }) { Encoding = Encoding.UTF8 };
 
     internal static void UploadFile(FtpClient client, string remotePath, string localFile)
     {
