@@ -400,6 +400,12 @@ public partial class MainWindow : Window
             control.IsEnabled = false;
             control.ToolTip = Loc.Get("Status_OfflineRestricted");
             ToolTipService.SetShowOnDisabled(control, true);
+            if (control is Button button)
+            {
+                if (button.Background is not SolidColorBrush { Color.A: 0 })
+                    button.Background = Brushes.DimGray;
+                button.BorderBrush = Brushes.Gray;
+            }
         }
         foreach (object child in LogicalTreeHelper.GetChildren(element))
             DisableUnreviewedControls(child, allowed);
@@ -581,7 +587,7 @@ public partial class MainWindow : Window
             colComponents.Visibility = Visibility.Collapsed;
             quickActionsPanel.Visibility = Visibility.Visible;
         }
-        DriveService.UpdateState();
+        if (_mode != MainWindowMode.Offline) DriveService.UpdateState();
     }
 
     private void ApplyLanguage()
@@ -684,6 +690,13 @@ public partial class MainWindow : Window
 
             QuickActions.RefreshLabels(this);
             OfficeWindow.RefreshLabels(this);
+
+            if (_mode == MainWindowMode.Offline)
+            {
+                string unavailable = Loc.Get("Status_OfflineUnavailable");
+                lblJunkPercent.Text = lblJunkDetails.Text = txtRecommendations.Text = unavailable;
+                lblDiskInfoBasic.Text = lblDiskInfoAdv.Text = unavailable;
+            }
 
             Ui.SetStatus(Loc.Get(_mode == MainWindowMode.Offline ? "Status_OfflineRestricted" : "Status_Ready"));
         }
