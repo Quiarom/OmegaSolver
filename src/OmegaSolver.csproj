@@ -24,11 +24,13 @@
   </PropertyGroup>
 
   <ItemGroup>
+    <PackageReference Include="FluentFTP" Version="[55.0.0]" />
     <PackageReference Include="System.Management" Version="10.0.0" />
     <InternalsVisibleTo Include="OmegaSolver.Tests" />
   </ItemGroup>
 
   <ItemGroup>
+    <EmbeddedResource Include="THIRD-PARTY-NOTICES.txt" LogicalName="OmegaSolver.THIRD-PARTY-NOTICES.txt" />
     <Page Remove="Resources\Views\*.xaml" />
     <EmbeddedResource Include="Resources\Views\*.xaml" LogicalName="OmegaSolver.Resources.Views.%(Filename)%(Extension)" />
     <EmbeddedResource Include="Resources\manual_*.txt" LogicalName="OmegaSolver.Resources.%(Filename)%(Extension)" />
