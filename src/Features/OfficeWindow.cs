@@ -1,6 +1,7 @@
 using System.Diagnostics;
 using System.IO;
 using System.Net.Http;
+using System.Security;
 using System.Text;
 using System.Windows;
 using System.Windows.Controls;
@@ -210,6 +211,7 @@ public static class OfficeWindow
     private static async Task<OfResult> WorkerAsync(OfOptions options, IProgress<string> progress, CancellationToken token)
     {
         OfResult Fail(string stage, int code, string message) => new(false, stage, code, message);
+        static bool IsFileSystemError(Exception ex) => ex is IOException or UnauthorizedAccessException or SecurityException;
 
         progress.Report("Comprobando Windows y opciones...");
         int major = Environment.OSVersion.Version.Major;
@@ -223,63 +225,82 @@ public static class OfficeWindow
             return Fail("validacion", 3, "No se pudo detectar la version de Windows.");
 
         // ---- 1) asegurar la Office Deployment Tool ----
-        string odtDir = Path.Combine(AppPaths.StateDir, "odt");
+        OfficeWorkspace workspace;
+        try
+        {
+            workspace = OfficeWorkspace.Create();
+        }
+        catch (Exception ex) when (IsFileSystemError(ex))
+        {
+            return Fail("odt", 5, "No se pudo crear la carpeta segura de Office en Archivos de programa. " +
+                "Comprueba que la carpeta esté disponible y que OmegaSolver se ejecute como administrador.");
+        }
+
+        using var workspaceScope = workspace;
+        string odtDir = workspaceScope.DirectoryPath;
         string sourceDir = Path.Combine(odtDir, "OfficeFiles");
         string setup = Path.Combine(odtDir, "setup.exe");
         try
         {
-            Directory.CreateDirectory(odtDir);
             Directory.CreateDirectory(sourceDir);
         }
-        catch { }
-
-        if (!File.Exists(setup))
+        catch (Exception ex) when (IsFileSystemError(ex))
         {
-            progress.Report("Descargando Office Deployment Tool (Microsoft)...");
-            var urls = new[]
-            {
-                "https://download.microsoft.com/download/2/7/A/27AF1BE6-DD20-4CB4-B154-EBAB8A7D4A7E/officedeploymenttool_18129-20158.exe",
-                "https://download.microsoft.com/download/2/7/A/27AF1BE6-DD20-4CB4-B154-EBAB8A7D4A7E/officedeploymenttool_16731-20626.exe",
-                "https://download.microsoft.com/download/2/7/A/27AF1BE6-DD20-4CB4-B154-EBAB8A7D4A7E/officedeploymenttool_15629-20208.exe"
-            };
-
-            bool got = false;
-            foreach (var url in urls)
-            {
-                token.ThrowIfCancellationRequested();
-                string download = Path.Combine(Path.GetTempPath(), "ofdt_" + Guid.NewGuid().ToString("N") + ".exe");
-                try
-                {
-                    using (var client = new HttpClient { Timeout = TimeSpan.FromMinutes(10) })
-                    {
-                        byte[] bytes = await client.GetByteArrayAsync(url, token);
-                        await File.WriteAllBytesAsync(download, bytes, token);
-                    }
-
-                    if (File.Exists(download) && new FileInfo(download).Length > 1000000)
-                    {
-                        var startInfo = new ProcessStartInfo(download, "/quiet /extract:\"" + odtDir + "\"")
-                        {
-                            UseShellExecute = false,
-                            CreateNoWindow = true
-                        };
-                        using var extract = Process.Start(startInfo);
-                        if (extract is not null) extract.WaitForExit(300000);
-                        got = File.Exists(setup);
-                        if (got) break;
-                    }
-                }
-                catch (OperationCanceledException) { throw; }
-                catch { }
-                finally
-                {
-                    try { if (File.Exists(download)) File.Delete(download); } catch { }
-                }
-            }
-
-            if (!got)
-                return Fail("odt", 4, "No se pudo obtener la Office Deployment Tool. Revisa la conexion a internet.");
+            return Fail("odt", 6, "No se pudo crear la carpeta para los archivos de Office. " +
+                "Comprueba los permisos y el espacio disponible en disco.");
         }
+
+        progress.Report("Descargando Office Deployment Tool (Microsoft)...");
+        var urls = new[]
+        {
+            "https://download.microsoft.com/download/2/7/A/27AF1BE6-DD20-4CB4-B154-EBAB8A7D4A7E/officedeploymenttool_18129-20158.exe",
+            "https://download.microsoft.com/download/2/7/A/27AF1BE6-DD20-4CB4-B154-EBAB8A7D4A7E/officedeploymenttool_16731-20626.exe",
+            "https://download.microsoft.com/download/2/7/A/27AF1BE6-DD20-4CB4-B154-EBAB8A7D4A7E/officedeploymenttool_15629-20208.exe"
+        };
+
+        bool got = false;
+        foreach (var url in urls)
+        {
+            token.ThrowIfCancellationRequested();
+            string download = Path.Combine(odtDir, "ofdt_" + Guid.NewGuid().ToString("N") + ".exe");
+            try
+            {
+                using (var client = new HttpClient { Timeout = TimeSpan.FromMinutes(10) })
+                {
+                    byte[] bytes = await client.GetByteArrayAsync(url, token);
+                    await File.WriteAllBytesAsync(download, bytes, token);
+                }
+
+                if (new FileInfo(download).Length <= 1000000) continue;
+
+                var startInfo = new ProcessStartInfo(download, "/quiet /extract:\"" + odtDir + "\"")
+                {
+                    UseShellExecute = false,
+                    CreateNoWindow = true,
+                    WorkingDirectory = odtDir
+                };
+                using var extract = Process.Start(startInfo);
+                if (extract is null) continue;
+                if (!extract.WaitForExit(300000))
+                {
+                    extract.Kill(entireProcessTree: true);
+                    extract.WaitForExit();
+                    continue;
+                }
+
+                got = extract.ExitCode == 0 && File.Exists(setup);
+                if (got) break;
+            }
+            catch (OperationCanceledException) { throw; }
+            catch { }
+            finally
+            {
+                try { File.Delete(download); } catch { }
+            }
+        }
+
+        if (!got)
+            return Fail("odt", 4, "No se pudo obtener la Office Deployment Tool. Revisa la conexion a internet.");
 
         // ---- 2) configuration.xml ----
         var selected = options.AppsCsv.Split(',', StringSplitOptions.RemoveEmptyEntries)
@@ -306,7 +327,11 @@ public static class OfficeWindow
         {
             await File.WriteAllTextAsync(configPath, xml.ToString(), new UTF8Encoding(false), token);
         }
-        catch { }
+        catch (Exception ex) when (IsFileSystemError(ex))
+        {
+            return Fail("configuracion", 7, "No se pudo guardar la configuración de Office. " +
+                "Comprueba los permisos y el espacio disponible en disco.");
+        }
 
         // ---- 3) descarga de Office (setup.exe /download) ----
         progress.Report("Descargando Office desde los servidores de Microsoft (puede tardar mucho segun la conexion)...");
