@@ -111,8 +111,9 @@ Q|Restaurar un punto del sistema es más potente que revertir el diario. Usa el 
 
 H|Diagnóstico y modos de consola
 P|El ejecutable incluye modos de consola para verificar la instalación sin abrir la interfaz. Son útiles en soporte y en equipos sin escritorio.
-I|--selftest|Comprueba almacenamiento, espacio, puntos de restauración, programador, procesos, diario, limpieza y hash. Escribe un informe y devuelve 0 si todo pasa.
-I|--uicheck|Abre y cierra cada ventana para detectar fallos de carga de vistas o estilos.
+I|--offline|Abre la GUI con solo Manual y Extensiones disponibles, sin tareas de inicio.
+I|--selftest|Comprueba almacenamiento, espacio, puntos de restauración, programador, procesos, limpieza y hash sin escribir en el registro. Escribe un informe y devuelve 0 si todo pasa.
+I|--uicheck|Abre y cierra vistas para detectar fallos de carga sin tareas de inicio ni guardar el informe de limpieza.
 I|--datacheck|Verifica el número de cadenas por idioma, los temas y subpaletas y los pinceles generados.
 I|--clean-safe y --restore-point|Ejecutan una limpieza segura o crean un punto de restauración desde la línea de comandos.
 Q|Los resultados se escriben también en el registro de la app. Adjunta ese archivo cuando pidas soporte.
