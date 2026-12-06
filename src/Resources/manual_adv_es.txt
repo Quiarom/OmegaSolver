@@ -33,13 +33,13 @@ I|/LOG+|Anexa el registro a %TEMP%\OmegaRobo.log sin sobrescribir ejecuciones an
 I|Códigos de salida|Son una máscara de bits: 1 copiados, 2 extras, 4 diferencias, 8 fallos, 16 error fatal. La app avisa cuando el resultado es 8 o mayor.
 Q|Si el destino pide credenciales, crea la sesión con net use \\IP\Recurso antes de copiar. La app la elimina al terminar.
 
-H|FTP
-P|FTP cubre destinos que no hablan SMB, como apps de Android, televisores o consolas. La implementación usa WebClient y sube los archivos uno por uno.
+H|FTPS
+P|FTPS permite enviar archivos a destinos que no hablan SMB. El servidor debe admitir TLS explícito (AUTH TLS) y presentar un certificado válido para el nombre o IP indicados.
 I|Formato de destino|ftp://IP:Puerto/Ruta. El puerto estándar es 21; muchos servidores móviles usan 2121 o 2221.
 I|Modo anónimo|Si el servidor lo permite, usuario anonymous y contraseña vacía. La app lo intenta cuando no hay credenciales.
 I|Subida recursiva|Recorre la carpeta local y replica la estructura en el servidor, informando OK o fallo por archivo.
 I|Limitación|Esta versión solo envía. Para recibir archivos usa SMB o la descarga del propio servidor.
-Q|FTP viaja sin cifrar. Úsalo solo en redes de confianza; para Internet prefiere SFTP o HTTPS.
+Q|Se cifran las credenciales y los archivos. No se admite FTP sin cifrar, FTPS implícito ni SFTP.
 
 H|Mantenimiento profundo
 P|La limpieza avanzada toca caches que Windows usa internamente. Antes de ejecutarla, la app detiene los servicios implicados y los reactiva al terminar.
