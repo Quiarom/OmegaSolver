@@ -113,7 +113,8 @@ public static class AutoClean
             }
             catch { }
             foreach (var path in settings.CustomCleanPaths)
-                if (!string.IsNullOrWhiteSpace(path)) targets.Add(new CleanupTarget(path, path, false));
+                if (CleanupTargets.TryGetSafeCustomPath(path, out string full))
+                    targets.Add(new CleanupTarget(full, full, false) { IsCustom = true });
 
             if (settings.AutoCleanBrowsers)
             {
@@ -143,7 +144,7 @@ public static class AutoClean
                 try { (before, filesBefore) = SystemTools.FolderStats(full); } catch { }
 
                 CleanupReport report = await CleanupEngine.RunAsync(
-                    new[] { new CleanupTarget(full, full, false) }, null, CancellationToken.None);
+                    new[] { target with { Path = full, Label = full } }, null, CancellationToken.None);
 
                 long freedBytes = Math.Max(0, before - SystemTools.FolderSize(full));
                 double mb = Math.Round(freedBytes / 1048576d, 2);
