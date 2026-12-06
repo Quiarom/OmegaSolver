@@ -79,7 +79,7 @@ public static partial class CleanupEngine
                     exclusions.Add(new(directory, "CleanupPreview_OmitProtected"));
                     continue;
                 }
-                if (!visited.Add(directory)) continue;
+                if (!visited.Add(Path.TrimEndingDirectorySeparator(directory))) continue;
                 if (!lease.TryReadIdentity(out var directoryIdentity))
                 {
                     exclusions.Add(new(directory, "CleanupPreview_OmitInaccessible"));

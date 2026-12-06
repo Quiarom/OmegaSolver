@@ -38,6 +38,18 @@ public class CleanupPreviewTests
     }
 
     [Fact]
+    public void AnalyzeDoesNotCountSameDirectoryTwiceWithTrailingSeparator()
+    {
+        using var fixture = new Fixture();
+        string path = fixture.Write("cache.bin");
+        var targetWithSeparator = fixture.Target with { Path = fixture.Root + Path.DirectorySeparatorChar };
+
+        var plan = CleanupEngine.AnalyzeLocal([targetWithSeparator, fixture.Target], CancellationToken.None);
+
+        Assert.Equal(path, Assert.Single(plan.Files).Path);
+    }
+
+    [Fact]
     public async Task AnalyzeReadsRemovablePortableSettingsForCustomPaths()
     {
         using var fixture = new Fixture(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile),
