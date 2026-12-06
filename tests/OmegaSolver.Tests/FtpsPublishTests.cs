@@ -68,7 +68,7 @@ public class FtpsPublishTests
     }
 
     [Fact]
-    public void ReplacementContinuesIfMlstIsDeniedButSizeConfirmsFile()
+    public void ReplacementContinuesIfMlstIsDeniedButListingConfirmsFile()
     {
         using var server = new ScriptedServer(existingDestinationReply: "550 File exists.") { MlstReply = "550 Permission denied." };
         using var client = server.Connect();
@@ -76,7 +76,7 @@ public class FtpsPublishTests
         Assert.Equal("replacement", Encoding.UTF8.GetString(server.Files["/report.pdf"]));
         Assert.Single(server.Files);
         Assert.Contains("MLST /report.pdf", server.Commands);
-        Assert.Contains("SIZE /report.pdf", server.Commands);
+        Assert.Contains("LIST /", server.Commands);
         Assert.DoesNotContain("DELE /report.pdf", server.Commands);
     }
 
@@ -89,6 +89,51 @@ public class FtpsPublishTests
         WithFile(path => Assert.Throws<IOException>(() => FtpsTransfer.UploadFile(client, "/report.pdf", path)));
         Assert.Contains("/report.pdf", server.Directories);
         Assert.Empty(server.Files);
+        Assert.DoesNotContain("RNFR /report.pdf", server.Commands);
+    }
+
+    [Theory]
+    [InlineData("550 Permission denied.")]
+    [InlineData("250-Listing\r\n size=4096; /report.pdf\r\n250 End")]
+    public void DirectoryWithSuccessfulSizeIsNotMovedWhenMlstDoesNotGiveItsType(string mlstReply)
+    {
+        using var server = new ScriptedServer { MlstReply = mlstReply, DirectorySizeReply = "213 4096" };
+        server.Directories.Add("/report.pdf");
+        using var client = server.Connect();
+        WithFile(path => Assert.Throws<IOException>(() => FtpsTransfer.UploadFile(client, "/report.pdf", path)));
+        Assert.Contains("/report.pdf", server.Directories);
+        Assert.Empty(server.Files);
+        Assert.DoesNotContain("RNFR /report.pdf", server.Commands);
+        Assert.Contains("LIST /", server.Commands);
+    }
+
+    [Fact]
+    public void ReplacementIsRefusedIfNeitherMetadataCommandIdentifiesTheFile()
+    {
+        using var server = new ScriptedServer(existingDestinationReply: "550 File exists.")
+        {
+            MlstReply = "550 Permission denied.",
+            ListingDenied = true
+        };
+        using var client = server.Connect();
+        WithFile(path => Assert.Throws<IOException>(() => FtpsTransfer.UploadFile(client, "/report.pdf", path)));
+        Assert.Equal("original", Encoding.UTF8.GetString(server.Files["/report.pdf"]));
+        Assert.Single(server.Files);
+        Assert.DoesNotContain("RNFR /report.pdf", server.Commands);
+    }
+
+    [Theory]
+    [InlineData("/ report.pdf")]
+    [InlineData("/report.pdf\u00A0")]
+    public void ListingWithOnlyAnAmbiguousSiblingDoesNotAuthorizeReplacingADirectory(string sibling)
+    {
+        using var server = new ScriptedServer { MlstReply = "550 Permission denied.", UnlistedPath = "/report.pdf" };
+        server.Directories.Add("/report.pdf");
+        server.Files[sibling] = Encoding.UTF8.GetBytes("original");
+        using var client = server.Connect();
+        WithFile(path => Assert.Throws<IOException>(() => FtpsTransfer.UploadFile(client, "/report.pdf", path)));
+        Assert.Contains("/report.pdf", server.Directories);
+        Assert.Single(server.Files);
         Assert.DoesNotContain("RNFR /report.pdf", server.Commands);
     }
 
@@ -107,6 +152,7 @@ public class FtpsPublishTests
         Assert.Empty(server.Files);
         Assert.Contains("MLST /report.pdf", server.Commands);
         Assert.DoesNotContain("SIZE /report.pdf", server.Commands);
+        Assert.DoesNotContain("LIST /", server.Commands);
         Assert.DoesNotContain("RNFR /report.pdf", server.Commands);
     }
 
@@ -260,6 +306,8 @@ public class FtpsPublishTests
         public string? PwdReply { get; init; }
         public string? MlstReply { get; init; }
         public string? DirectorySizeReply { get; init; }
+        public bool ListingDenied { get; init; }
+        public string? UnlistedPath { get; init; }
 
         public ScriptedServer(bool replacementFails = false, bool uploadOnly = false, bool destinationDenied = false,
             string? sourceRefusal = null, string? destinationRefusal = null, string? existingDestinationReply = null)
@@ -334,6 +382,28 @@ public class FtpsPublishTests
                             reply = "226 Transfer complete.";
                             break;
                         case "MLST": reply = MlstReply ?? "502 Not implemented."; break;
+                        case "LIST":
+                            if (ListingDenied)
+                            {
+                                reply = "550 Permission denied.";
+                                break;
+                            }
+                            writer.WriteLine("150 Opening data connection.");
+                            using (var connection = data!.AcceptTcpClient())
+                            using (var listing = new StreamWriter(connection.GetStream(), new UTF8Encoding(false)) { NewLine = "\r\n" })
+                            {
+                                string prefix = path.TrimEnd('/') + "/";
+                                foreach (string entry in Directories.Concat(Files.Keys))
+                                {
+                                    if (entry == UnlistedPath || !entry.StartsWith(prefix, StringComparison.Ordinal)) continue;
+                                    string name = entry[prefix.Length..];
+                                    if (name.Contains('/')) continue;
+                                    string permissions = Directories.Contains(entry) ? "drwxr-xr-x" : "-rw-r--r--";
+                                    listing.WriteLine($"{permissions} 1 user group 4096 Jan  1 2025 {name}");
+                                }
+                            }
+                            reply = "226 Transfer complete.";
+                            break;
                         case "SIZE":
                             reply = Files.TryGetValue(path, out var size) ? $"213 {size.Length}" :
                                 Directories.Contains(path) && DirectorySizeReply != null ? DirectorySizeReply : "550 Not found.";

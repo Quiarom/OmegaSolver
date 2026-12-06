@@ -86,11 +86,41 @@ internal static class FtpsTransfer
 
     private static void VerifyReplacementTargetIsFile(FtpClient client, string remotePath)
     {
-        FtpListItem? target = client.HasFeature(FtpCapability.MLST) ? client.GetObjectInfo(remotePath) : null;
-        bool isFile = target != null ? target.Type == FtpObjectType.File : client.GetFileSize(remotePath) >= 0;
-        if (!isFile)
-            throw new IOException($"No se pudo confirmar que el destino FTPS {remotePath} sea un archivo.");
+        if (client.HasFeature(FtpCapability.MLST))
+        {
+            FtpReply reply = client.Execute($"MLST {remotePath}");
+            if (reply.Code == "250")
+            {
+                Match type = Regex.Match(reply.InfoMessages ?? "",
+                    @"(?:^|\n) +(?:[^ =;\r\n]+=[^ ;\r\n]*;)*?type=([^ ;\r\n]+);",
+                    RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+                if (type.Success)
+                {
+                    if (string.Equals(type.Groups[1].Value, "file", StringComparison.OrdinalIgnoreCase)) return;
+                    throw UnverifiedReplacementTarget(remotePath);
+                }
+            }
+        }
+
+        int separator = remotePath.LastIndexOf('/');
+        string parent = remotePath[..Math.Max(1, separator)];
+        string name = remotePath[(separator + 1)..];
+        FtpListItem[] matches = client.GetListing(parent, FtpListOption.ForceList)
+            .Where(item => item.FullName == remotePath).Take(2).ToArray();
+        if (matches.Length != 1 || matches[0].Type != FtpObjectType.File || !HasLiteralListName(matches[0], name))
+            throw UnverifiedReplacementTarget(remotePath);
     }
+
+    private static bool HasLiteralListName(FtpListItem item, string name)
+    {
+        string? entry = item.Input;
+        int nameStart = (entry?.Length ?? 0) - name.Length;
+        return nameStart > 1 && entry![nameStart - 1] == ' ' && !char.IsWhiteSpace(entry[nameStart - 2]) &&
+            entry.EndsWith(name, StringComparison.Ordinal);
+    }
+
+    private static IOException UnverifiedReplacementTarget(string remotePath) =>
+        new($"No se pudo confirmar que el destino FTPS {remotePath} sea un archivo.");
 
     private static void ReplaceWithBackup(FtpClient client, string stagedPath, string remotePath)
     {
