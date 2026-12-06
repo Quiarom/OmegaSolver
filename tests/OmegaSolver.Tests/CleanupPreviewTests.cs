@@ -197,6 +197,28 @@ public class CleanupPreviewTests
     }
 
     [Fact]
+    public async Task OneClickApplyDeadlineStopsDeletionsAndRestoresServices()
+    {
+        using var fixture = new Fixture();
+        using var deadline = new CancellationTokenSource();
+        string candidate = fixture.Write("unchanged.bin");
+        var plan = CleanupEngine.AnalyzeLocal([fixture.Target], CancellationToken.None);
+        var calls = new List<string>();
+
+        var error = await Record.ExceptionAsync(() => CleanupOps.ApplyOneClickPreviewAsync(plan,
+            () => { calls.Add("stop"); deadline.Cancel(); },
+            () => { calls.Add("prefetch"); return Task.FromResult<(bool, CleanItem?)>((true, null)); },
+            () => { calls.Add("dns"); return true; },
+            () => { calls.Add("recycle"); return true; },
+            () => calls.Add("restore"),
+            deadline.Token));
+
+        Assert.True(File.Exists(candidate));
+        Assert.Equal(new[] { "stop", "restore" }, calls);
+        Assert.IsAssignableFrom<OperationCanceledException>(error);
+    }
+
+    [Fact]
     public async Task OneClickApplyRestoresServicesWhenDescribedStepThrows()
     {
         var plan = new CleanupPlan([], []);

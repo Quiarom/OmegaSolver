@@ -355,23 +355,25 @@ public static class CleanupOps
     internal static Task<OneClickCleanupResult> ApplyOneClickPreviewAsync(
         CleanupPlan plan) => Task.Run(async () =>
     {
+        using var servicePhaseDeadline = new CancellationTokenSource(TimeSpan.FromSeconds(1800 + 30));
+        var token = servicePhaseDeadline.Token;
         string[] services = ["wuauserv", "bits", "cryptsvc", "appidsvc"];
         var saved = services.ToDictionary(name => name, name => SystemTools.ServiceStatus(name) ?? "Running");
         return await ApplyOneClickPreviewAsync(plan, () =>
         {
             foreach (string name in services) SystemTools.StopService(name);
             SystemTools.Wait(TimeSpan.FromMilliseconds(800));
-        }, CleanPrefetchAsync, CleanupEngine.FlushDns, CleanupEngine.EmptyRecycleBin, () =>
+        }, () => CleanPrefetchAsync(token), CleanupEngine.FlushDns, CleanupEngine.EmptyRecycleBin, () =>
         {
             foreach (string name in services)
                 if (saved[name] == "Running" && SystemTools.ServiceStatus(name) != "Running")
                     SystemTools.StartService(name);
-        });
+        }, token);
     });
 
     internal static async Task<OneClickCleanupResult> ApplyOneClickPreviewAsync(
         CleanupPlan plan, Action stopServices, Func<Task<(bool Completed, CleanItem? Item)>> cleanPrefetch, Func<bool> flushDns,
-        Func<bool> emptyRecycleBin, Action restoreServices)
+        Func<bool> emptyRecycleBin, Action restoreServices, CancellationToken servicePhaseToken = default)
     {
         var failed = new List<string>();
         CleanupApplyResult standard;
@@ -379,17 +381,22 @@ public static class CleanupOps
         bool emptied;
         try
         {
+            servicePhaseToken.ThrowIfCancellationRequested();
             stopServices();
             standard = await CleanupEngine.ApplyPreviewAsync(plan with
             {
                 Files = plan.Files.Where(file => !file.Target.IsCustom).ToArray()
-            });
+            }, servicePhaseToken);
+            servicePhaseToken.ThrowIfCancellationRequested();
             var prefetchResult = await cleanPrefetch();
             prefetch = prefetchResult.Item;
             if (!prefetchResult.Completed) failed.Add("CleanupPreview_StepPrefetch");
+            servicePhaseToken.ThrowIfCancellationRequested();
             if (!flushDns()) failed.Add("CleanupPreview_StepDns");
+            servicePhaseToken.ThrowIfCancellationRequested();
             emptied = emptyRecycleBin();
             if (!emptied) failed.Add("CleanupPreview_StepBin");
+            servicePhaseToken.ThrowIfCancellationRequested();
         }
         finally
         {
@@ -419,14 +426,15 @@ public static class CleanupOps
         return new(files, failed.AsReadOnly(), report.AsReadOnly());
     }
 
-    private static async Task<(bool Completed, CleanItem? Item)> CleanPrefetchAsync()
+    private static async Task<(bool Completed, CleanItem? Item)> CleanPrefetchAsync(CancellationToken token)
     {
         string path = Path.Combine(WinDir, "Prefetch");
         using var lease = CleanupPreviewAccess.LockDirectory(path, out string reason);
         if (lease is null) return (reason == "CleanupPreview_OmitMissing", null);
 
+        token.ThrowIfCancellationRequested();
         SystemTools.TakeOwnership(path);
-        var result = await CleanupEngine.RunAsync([new CleanupTarget(path, path, false)], null, CancellationToken.None);
+        var result = await CleanupEngine.RunAsync([new CleanupTarget(path, path, false)], null, token);
         return (result.Errors.Count == 0 && result.FilesSkipped == 0,
             new CleanItem(path, result.FilesDeleted, result.BytesFreed / 1048576d));
     }

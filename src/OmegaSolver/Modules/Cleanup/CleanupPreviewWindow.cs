@@ -138,6 +138,7 @@ internal sealed class CleanupPreviewWindow : Window
             CleanupReportWindow.Show(this, report, Loc.Get("Task_FullClean_Title"), started, DateTime.Now - started);
             _ = DiagnosticsService.RunAsync(false);
         }
+        catch (OperationCanceledException) { _status.Text = Loc.Get("CleanupPreview_ApplyTimedOut"); }
         catch (Exception ex) { _status.Text = Loc.Get("CleanupPreview_Error", ex.Message); }
         finally
         {

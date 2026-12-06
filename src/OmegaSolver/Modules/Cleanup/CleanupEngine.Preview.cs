@@ -123,12 +123,14 @@ public static partial class CleanupEngine
         return new(files.AsReadOnly(), exclusions.AsReadOnly());
     }
 
-    internal static Task<CleanupApplyResult> ApplyPreviewAsync(CleanupPlan plan) => Task.Run(() =>
+    internal static Task<CleanupApplyResult> ApplyPreviewAsync(CleanupPlan plan,
+        CancellationToken token = default) => Task.Run(() =>
     {
         var skipped = new List<CleanupExclusion>();
         var locations = new List<CleanupDeletion>();
         foreach (var group in plan.Files.GroupBy(file => (file.Target, Directory: Path.GetDirectoryName(file.Path)!)))
         {
+            token.ThrowIfCancellationRequested();
             var (target, directory) = group.Key;
             using var lease = CleanupPreviewAccess.LockDirectory(directory, out string directoryReason);
             bool validTarget = lease is not null && CleanupTargets.IsWithin(directory, target.Path) &&
@@ -140,6 +142,7 @@ public static partial class CleanupEngine
             long bytes = 0;
             foreach (var candidate in group)
             {
+                token.ThrowIfCancellationRequested();
                 if (!validTarget || IsPreviewProtected(candidate.Path, target))
                 {
                     skipped.Add(new(candidate.Path, lease is null ? directoryReason : "CleanupPreview_OmitProtected"));
@@ -153,7 +156,9 @@ public static partial class CleanupEngine
                 }
 
                 using var handle = CleanupPreviewAccess.OpenFile(candidate.Path, forDeletion: true);
-                if (!CleanupPreviewAccess.TryReadIdentity(handle, out var identity, out string reason))
+                bool verifiedFile = CleanupPreviewAccess.TryReadIdentity(handle, out var identity, out string reason);
+                token.ThrowIfCancellationRequested();
+                if (!verifiedFile)
                     skipped.Add(new(candidate.Path, reason));
                 else if (identity != candidate.Identity)
                     skipped.Add(new(candidate.Path, "CleanupPreview_OmitChanged"));
@@ -167,7 +172,7 @@ public static partial class CleanupEngine
             if (deleted > 0) locations.Add(new(target, deleted, bytes));
         }
         return new CleanupApplyResult(locations.AsReadOnly(), skipped.AsReadOnly());
-    });
+    }, token);
 
     private static bool IsPreviewProtected(string path, CleanupTarget target) =>
         Protected(path, target.IsCustom ? IsProtectedCustomPath : null) || IsProtectedCustomPath(path);
