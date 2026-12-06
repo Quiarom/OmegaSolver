@@ -105,12 +105,7 @@ internal sealed class QosOperation(IQosRegistry registry, Action<QosState> persi
 
         try
         {
-            persist(new QosState
-            {
-                OriginalValueCaptured = false,
-                OriginalValueExists = saved.OriginalValueExists,
-                OriginalValue = saved.OriginalValue
-            });
+            persist(new QosState { OriginalValueCaptured = false });
         }
         catch (Exception ex) when (IsAccessError(ex))
         {

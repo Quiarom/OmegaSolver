@@ -317,18 +317,26 @@ public class QosTests
     }
 
     [Fact]
-    public void CompletedRestoreKeepsOriginalDwordForOlderRelease()
+    public void CompletedRestoreDoesNotLeaveAStaleDwordForOlderRelease()
     {
-        var saved = new QosState { OriginalValueCaptured = true, OriginalValueExists = true, OriginalValue = 20 };
-        QosState? persisted = null;
-        var registry = new SimulatedRegistry { Value = 0 };
-        var operation = new QosOperation(registry, state => persisted = state, _ => { });
+        using var fixture = new StateFixture();
+        var state = OmegaState.Load(fixture.Path);
+        var registry = new SimulatedRegistry { Value = 20 };
+        var operation = new QosOperation(registry, next => state.SaveQosState(next, fixture.Path), _ => { });
 
-        Assert.Equal(QosStatus.Done, operation.Restore(saved).Status);
-        Assert.NotNull(persisted);
-        Assert.False(persisted.OriginalValueCaptured);
-        Assert.True(persisted.OriginalValueExists);
-        Assert.Equal(20, persisted.OriginalValue);
+        Assert.Equal(QosStatus.Done, operation.Apply(state.QoS).Status);
+        Assert.Equal(QosStatus.Done, operation.Restore(state.QoS).Status);
+        Assert.Equal(20, registry.Value);
+
+        using var document = JsonDocument.Parse(File.ReadAllText(fixture.Path));
+        var persisted = document.RootElement.GetProperty("QoS");
+        Assert.False(persisted.GetProperty("OriginalValueCaptured").GetBoolean());
+        var value = persisted.GetProperty("OriginalValue");
+        int? legacyRestoreValue = persisted.GetProperty("OriginalValueExists").GetBoolean() &&
+            value.ValueKind != JsonValueKind.Null ? value.GetInt32() : null;
+        Assert.Null(legacyRestoreValue);
+        Assert.False(persisted.GetProperty("OriginalValueExists").GetBoolean());
+        Assert.Equal(JsonValueKind.Null, value.ValueKind);
     }
 
     [Fact]
