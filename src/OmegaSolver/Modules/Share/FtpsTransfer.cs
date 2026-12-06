@@ -159,10 +159,14 @@ internal static class FtpsTransfer
         string[] names = segments.Select(NormalizeSegment).ToArray();
         FtpReply cwd = client.Execute("PWD");
         if (!cwd.Success) throw new FtpCommandException(cwd);
-        Match quotedPath = Regex.Match(cwd.Message ?? "", "^\"(/(?:[^\"]|\"\")*)\"(?: |$)");
-        if (cwd.Code != "257" || !quotedPath.Success)
+        string message = cwd.Message ?? "";
+        const string unquotedPrefix = "PWD = ";
+        Match quotedPath = Regex.Match(message, "^\"(/(?:[^\"]|\"\")*)\"(?: |$)");
+        string? serverPath = quotedPath.Success ? quotedPath.Groups[1].Value.Replace("\"\"", "\"") :
+            message.StartsWith(unquotedPrefix + "/", StringComparison.Ordinal) ? message[unquotedPrefix.Length..] : null;
+        if (cwd.Code != "257" || serverPath == null)
             throw new IOException("El servidor FTPS no devolvió un directorio actual válido.");
-        string workingDirectory = quotedPath.Groups[1].Value.Replace("\"\"", "\"").TrimEnd('/');
+        string workingDirectory = serverPath.TrimEnd('/');
         if (workingDirectory.Length > 0 && NormalizePath(workingDirectory) != workingDirectory)
             throw new IOException("El directorio actual del servidor FTPS contiene espacios finales en un segmento.");
         string path = workingDirectory;

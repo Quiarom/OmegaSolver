@@ -146,10 +146,12 @@ public class FtpsPublishTests
         Assert.DoesNotContain(server.Commands, command => command.StartsWith("STOR ", StringComparison.Ordinal));
     }
 
-    [Fact]
-    public void WorkingDirectoryWithTrailingSpaceIsNotRedirectedToSibling()
+    [Theory]
+    [InlineData("257 \"/drop \"")]
+    [InlineData("257 PWD = /drop ")]
+    public void WorkingDirectoryWithTrailingSpaceIsNotRedirectedToSibling(string pwdReply)
     {
-        using var server = new ScriptedServer(uploadOnly: true) { WorkingDirectory = "/drop " };
+        using var server = new ScriptedServer(uploadOnly: true) { PwdReply = pwdReply };
         server.Files["/drop/report.pdf"] = Encoding.UTF8.GetBytes("original");
         using var client = server.Connect();
         Assert.Throws<IOException>(() =>
@@ -159,6 +161,18 @@ public class FtpsPublishTests
         });
         Assert.Equal("original", Encoding.UTF8.GetString(server.Files["/drop/report.pdf"]));
         Assert.DoesNotContain(server.Commands, command => command.StartsWith("STOR ", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public void UnquotedWorkingDirectoryWithPwdPrefixIsUsedForUpload()
+    {
+        using var server = new ScriptedServer(uploadOnly: true) { PwdReply = "257 PWD = /drop box" };
+        using var client = server.Connect();
+        Assert.Equal("/drop box", client.GetWorkingDirectory());
+        string path = FtpsTransfer.EnsureDestination(client, [], new HashSet<string>());
+        WithFile(local => FtpsTransfer.UploadFile(client, path + "/report.pdf", local));
+        Assert.Equal("replacement", Encoding.UTF8.GetString(server.Files["/drop box/report.pdf"]));
+        Assert.Single(server.Files);
     }
 
     [Theory]
@@ -243,7 +257,7 @@ public class FtpsPublishTests
         public System.Collections.Concurrent.ConcurrentDictionary<string, byte[]> Files { get; } = new();
         public System.Collections.Concurrent.ConcurrentQueue<string> Commands { get; } = new();
         public HashSet<string> Directories { get; } = new();
-        public string WorkingDirectory { get; init; } = "/";
+        public string? PwdReply { get; init; }
         public string? MlstReply { get; init; }
         public string? DirectorySizeReply { get; init; }
 
@@ -300,7 +314,7 @@ public class FtpsPublishTests
                         case "SYST": reply = "215 UNIX Type: L8"; break;
                         case "FEAT": reply = "211-Features\r\n SIZE\r\n UTF8\r\n" +
                                 (MlstReply == null ? "" : " MLST type*;size*;\r\n") + "211 End"; break;
-                        case "PWD": reply = $"257 \"{WorkingDirectory}\""; break;
+                        case "PWD": reply = PwdReply ?? "257 \"/\""; break;
                         case "MKD": reply = "257 Created."; break;
                         case "EPSV":
                             data?.Stop();
