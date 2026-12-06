@@ -128,9 +128,10 @@ public static partial class CleanupEngine
     {
         var skipped = new List<CleanupExclusion>();
         var locations = new List<CleanupDeletion>();
+        if (token.IsCancellationRequested) return new CleanupApplyResult([], []);
         foreach (var group in plan.Files.GroupBy(file => (file.Target, Directory: Path.GetDirectoryName(file.Path)!)))
         {
-            token.ThrowIfCancellationRequested();
+            if (token.IsCancellationRequested) break;
             var (target, directory) = group.Key;
             using var lease = CleanupPreviewAccess.LockDirectory(directory, out string directoryReason);
             bool validTarget = lease is not null && CleanupTargets.IsWithin(directory, target.Path) &&
@@ -142,7 +143,7 @@ public static partial class CleanupEngine
             long bytes = 0;
             foreach (var candidate in group)
             {
-                token.ThrowIfCancellationRequested();
+                if (token.IsCancellationRequested) break;
                 if (!validTarget || IsPreviewProtected(candidate.Path, target))
                 {
                     skipped.Add(new(candidate.Path, lease is null ? directoryReason : "CleanupPreview_OmitProtected"));
@@ -157,7 +158,7 @@ public static partial class CleanupEngine
 
                 using var handle = CleanupPreviewAccess.OpenFile(candidate.Path, forDeletion: true);
                 bool verifiedFile = CleanupPreviewAccess.TryReadIdentity(handle, out var identity, out string reason);
-                token.ThrowIfCancellationRequested();
+                if (token.IsCancellationRequested) break;
                 if (!verifiedFile)
                     skipped.Add(new(candidate.Path, reason));
                 else if (identity != candidate.Identity)
@@ -172,7 +173,7 @@ public static partial class CleanupEngine
             if (deleted > 0) locations.Add(new(target, deleted, bytes));
         }
         return new CleanupApplyResult(locations.AsReadOnly(), skipped.AsReadOnly());
-    }, token);
+    });
 
     private static bool IsPreviewProtected(string path, CleanupTarget target) =>
         Protected(path, target.IsCustom ? IsProtectedCustomPath : null) || IsProtectedCustomPath(path);

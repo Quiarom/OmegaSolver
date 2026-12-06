@@ -205,17 +205,47 @@ public class CleanupPreviewTests
         var plan = CleanupEngine.AnalyzeLocal([fixture.Target], CancellationToken.None);
         var calls = new List<string>();
 
-        var error = await Record.ExceptionAsync(() => CleanupOps.ApplyOneClickPreviewAsync(plan,
+        var result = await CleanupOps.ApplyOneClickPreviewAsync(plan,
             () => { calls.Add("stop"); deadline.Cancel(); },
             () => { calls.Add("prefetch"); return Task.FromResult<(bool, CleanItem?)>((true, null)); },
             () => { calls.Add("dns"); return true; },
             () => { calls.Add("recycle"); return true; },
             () => calls.Add("restore"),
-            deadline.Token));
+            deadline.Token);
 
         Assert.True(File.Exists(candidate));
         Assert.Equal(new[] { "stop", "restore" }, calls);
-        Assert.IsAssignableFrom<OperationCanceledException>(error);
+        Assert.True(result.TimedOut);
+    }
+
+    [Fact]
+    public async Task OneClickApplyDeadlineReportsFilesDeletedBeforeTimeout()
+    {
+        using var fixture = new Fixture();
+        using var deadline = new CancellationTokenSource();
+        string untouched = fixture.Write("custom/custom.bin");
+        var custom = new CleanupTarget(Path.GetDirectoryName(untouched)!, "custom", false) { IsCustom = true };
+        string standard = fixture.Write("standard/standard.bin");
+        var plan = CleanupEngine.AnalyzeLocal([new CleanupTarget(Path.GetDirectoryName(standard)!, "", false), custom],
+            CancellationToken.None);
+        var calls = new List<string>();
+
+        var result = await CleanupOps.ApplyOneClickPreviewAsync(plan,
+            () => calls.Add("stop"),
+            () => { calls.Add("prefetch"); deadline.Cancel(); return Task.FromResult<(bool, CleanItem?)>((true, null)); },
+            () => { calls.Add("dns"); return true; },
+            () => { calls.Add("recycle"); return true; },
+            () => calls.Add("restore"),
+            deadline.Token);
+
+        string report = CleanupReportWindow.Save(result.Report, "One click", DateTime.Now, TimeSpan.Zero,
+            Path.Combine(fixture.Root, "reports"));
+        using var json = System.Text.Json.JsonDocument.Parse(File.ReadAllText(report));
+        Assert.True(result.TimedOut);
+        Assert.Equal(1, json.RootElement.GetProperty("TotalFiles").GetInt32());
+        Assert.Equal(new[] { "stop", "prefetch", "restore" }, calls);
+        Assert.False(File.Exists(standard));
+        Assert.True(File.Exists(untouched));
     }
 
     [Fact]

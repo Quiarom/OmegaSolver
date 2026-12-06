@@ -129,16 +129,16 @@ internal sealed class CleanupPreviewWindow : Window
             _closeButton.IsEnabled = false;
             _status.Text = Loc.Get("CleanupPreview_Applying");
             DateTime started = DateTime.Now;
-            var (result, failedSteps, report) = await _apply(plan);
+            var (result, failedSteps, report, timedOut) = await _apply(plan);
             DisplayOmissions(result.Skipped);
             ShowDescribedSteps(failedSteps);
             _tabs.SelectedItem = failedSteps.Count > 0 ? _described : _omissions;
             _status.Text = Loc.Get("CleanupPreview_Result", result.Deleted, result.Skipped.Count);
+            if (timedOut) _status.Text = $"{Loc.Get("CleanupPreview_ApplyTimedOut")} {_status.Text}";
             CleanupOps.WriteReport(report);
             CleanupReportWindow.Show(this, report, Loc.Get("Task_FullClean_Title"), started, DateTime.Now - started);
             _ = DiagnosticsService.RunAsync(false);
         }
-        catch (OperationCanceledException) { _status.Text = Loc.Get("CleanupPreview_ApplyTimedOut"); }
         catch (Exception ex) { _status.Text = Loc.Get("CleanupPreview_Error", ex.Message); }
         finally
         {

@@ -9,7 +9,7 @@ namespace OmegaSolver.Modules.Toolbox;
 
 public sealed record CleanItem(string? Path, int Files, double MB, int? EventLogs = null, bool RecycleBin = false);
 internal sealed record OneClickCleanupResult(CleanupApplyResult Files, IReadOnlyList<string> FailedSteps,
-    IReadOnlyList<CleanItem> Report);
+    IReadOnlyList<CleanItem> Report, bool TimedOut = false);
 
 /// <summary>Limpieza: temporales, profunda, logs, 1-clic, controladores y archivos bloqueados.</summary>
 public static class CleanupOps
@@ -376,9 +376,10 @@ public static class CleanupOps
         Func<bool> emptyRecycleBin, Action restoreServices, CancellationToken servicePhaseToken = default)
     {
         var failed = new List<string>();
-        CleanupApplyResult standard;
-        CleanItem? prefetch;
-        bool emptied;
+        CleanupApplyResult standard = new([], []);
+        CleanItem? prefetch = null;
+        bool emptied = false;
+        bool timedOut = false;
         try
         {
             servicePhaseToken.ThrowIfCancellationRequested();
@@ -398,11 +399,15 @@ public static class CleanupOps
             if (!emptied) failed.Add("CleanupPreview_StepBin");
             servicePhaseToken.ThrowIfCancellationRequested();
         }
+        catch (OperationCanceledException) when (servicePhaseToken.IsCancellationRequested)
+        {
+            timedOut = true;
+        }
         finally
         {
             restoreServices();
         }
-        var custom = await CleanupEngine.ApplyPreviewAsync(plan with
+        var custom = timedOut ? new CleanupApplyResult([], []) : await CleanupEngine.ApplyPreviewAsync(plan with
         {
             Files = plan.Files.Where(file => file.Target.IsCustom).ToArray()
         });
@@ -423,7 +428,7 @@ public static class CleanupOps
                 group.Sum(item => item.Bytes) / 1048576d)).ToList();
         if (prefetch is not null) report.Add(prefetch);
         if (emptied) report.Add(new(null, 0, 0, RecycleBin: true));
-        return new(files, failed.AsReadOnly(), report.AsReadOnly());
+        return new(files, failed.AsReadOnly(), report.AsReadOnly(), timedOut);
     }
 
     private static async Task<(bool Completed, CleanItem? Item)> CleanPrefetchAsync(CancellationToken token)
