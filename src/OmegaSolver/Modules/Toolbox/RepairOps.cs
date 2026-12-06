@@ -2,6 +2,7 @@ using System.Diagnostics;
 using System.Globalization;
 using System.Text;
 using System.Windows;
+using Microsoft.Win32;
 using OmegaSolver.Core;
 using OmegaSolver.Features;
 
@@ -210,22 +211,23 @@ public static class RepairOps
 
     public static async Task QosAsync()
     {
+        if (Owner is not { } owner) return;
+        string title = Loc.Get("Task_QoS_Title");
+        var result = new QosResult(QosStatus.Failed, "Qos_Unexpected");
         try
         {
-            if (Owner is null) return;
-            await TaskRunner.RunAsync(Owner, Loc.Get("Task_QoS_Title"), Steps("Task_QoS_Step", 3),
-                async (_, _) =>
+            await TaskRunner.RunAsync(owner, title, Steps("Task_QoS_Step", 3),
+                async (_, ct) =>
                 {
-                    await Task.Run(() =>
+                    result = await Task.Run(() =>
                     {
-                        OmegaState.Current.SaveBeforeQoSChange();
-                        using var key = Microsoft.Win32.Registry.LocalMachine.CreateSubKey(
-                            @"SOFTWARE\Policies\Microsoft\Windows\Psched");
-                        key?.SetValue("NonBestEffortLimit", 0, Microsoft.Win32.RegistryValueKind.DWord);
-                    });
-                }, 900, Loc.Get("Task_QoS_Title"));
+                        var state = OmegaState.Current;
+                        return QosWork(state).Apply(state.QoS);
+                    }, ct);
+                }, 900, title, reportErrors: false);
         }
-        catch { }
+        catch (Exception ex) { LogQosError(ex); }
+        ShowQosResult(owner, title, result);
     }
 
     public static async Task FullRepairAsync()
@@ -259,19 +261,21 @@ public static class RepairOps
 
     public static async Task RevertAsync()
     {
+        if (Owner is not { } owner) return;
+        if (!Confirm.Action(Loc.Get("Revert_Confirm_Title"), Loc.Get("Revert_Confirm_Message"))) return;
+        string title = Loc.Get("Task_Revert_Title");
+        var result = new QosResult(QosStatus.Failed, "Qos_Unexpected");
         try
         {
-            if (Owner is null) return;
-            if (!Confirm.Action(Loc.Get("Revert_Confirm_Title"), Loc.Get("Revert_Confirm_Message"))) return;
-
-            await TaskRunner.RunAsync(Owner, Loc.Get("Task_Revert_Title"), Steps("Task_Revert_Step", 4),
-                async (_, _) => await Task.Run(RevertChanges),
-                900, Loc.Get("Task_Revert_Title"));
+            await TaskRunner.RunAsync(owner, title, Steps("Task_Revert_Step", 4),
+                async (_, ct) => { result = await Task.Run(RevertChanges, ct); },
+                900, title, reportErrors: false);
         }
-        catch { }
+        catch (Exception ex) { Log.Write(Loc.Get("Log_TaskError", ex.Message)); }
+        ShowQosResult(owner, title, result);
     }
 
-    private static void RevertChanges()
+    private static QosResult RevertChanges()
     {
         Log.Write(Loc.Get("Revert_Start"));
         try
@@ -283,27 +287,7 @@ public static class RepairOps
                 Log.Write(Loc.Get("Revert_PowerRestored"));
             }
 
-            const string qosSub = @"SOFTWARE\Policies\Microsoft\Windows\Psched";
-            try
-            {
-                using var key = Microsoft.Win32.Registry.LocalMachine.OpenSubKey(qosSub);
-                if (key is not null)
-                {
-                    if (state.QoS.OriginalValueExists && state.QoS.OriginalValue is not null)
-                    {
-                        SystemTools.Hidden("reg.exe", "add", @"HKLM\" + qosSub, "/v", "NonBestEffortLimit",
-                            "/t", "REG_DWORD", "/d", state.QoS.OriginalValue.Value.ToString(CultureInfo.InvariantCulture),
-                            "/f");
-                        Log.Write(Loc.Get("Revert_QoSRestored"));
-                    }
-                    else
-                    {
-                        SystemTools.Hidden("reg.exe", "delete", @"HKLM\" + qosSub, "/v", "NonBestEffortLimit", "/f");
-                        Log.Write(Loc.Get("Revert_QoSRemoved"));
-                    }
-                }
-            }
-            catch { }
+            var result = QosWork(state).Restore(state.QoS);
 
             if (state.FastStartup.OriginalHibernationEnabled == true)
             {
@@ -312,9 +296,32 @@ public static class RepairOps
             }
 
             OmegaState.RestoreServices();
-            Log.Write(Loc.Get("Revert_Done"));
+            return result;
         }
-        catch (Exception ex) { Log.Write(Loc.Get("Clean_Error", ex.Message)); }
+        catch (Exception ex)
+        {
+            Log.Write(Loc.Get("Clean_Error", ex.Message));
+            return new(QosStatus.Failed, "Qos_Unexpected");
+        }
+    }
+
+    private static QosOperation QosWork(OmegaState state) =>
+        new(new QosRegistry(Registry.LocalMachine, QosRegistry.Subkey), state.SaveQosState, LogQosError);
+
+    private static void LogQosError(Exception ex) => Log.Write("[QoS] " + ex.Message);
+
+    internal static void ShowQosResult(Window owner, string title, QosResult result)
+    {
+        string status = Loc.Get(result.Status switch
+        {
+            QosStatus.Done => "Qos_ResultDone",
+            QosStatus.Partial => "Qos_ResultPartial",
+            _ => "Qos_ResultFailed"
+        });
+        string message = result.Detail is null ? status : status + "\n\n" + Loc.Get(result.Detail);
+        Log.Write(title + ": " + message.Replace("\n\n", " — "));
+        MessageBox.Show(owner, message, title, MessageBoxButton.OK,
+            result.Status == QosStatus.Done ? MessageBoxImage.Information : MessageBoxImage.Warning);
     }
 
     public static async Task RestorePointAsync()

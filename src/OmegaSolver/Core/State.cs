@@ -2,7 +2,6 @@ using System.Globalization;
 using System.IO;
 using System.Text;
 using System.Text.Json;
-using Microsoft.Win32;
 
 namespace OmegaSolver.Core;
 
@@ -22,6 +21,7 @@ public sealed class FastStartupState
 public sealed class QosState
 {
     public string RegistryPath { get; set; } = @"HKLM:\SOFTWARE\Policies\Microsoft\Windows\Psched";
+    public bool? OriginalValueCaptured { get; set; }
     public bool OriginalValueExists { get; set; }
     public int? OriginalValue { get; set; }
 }
@@ -32,7 +32,7 @@ public sealed class OmegaState
     public string? SavedAt { get; set; }
     public PowerPlanState PowerPlan { get; set; } = new();
     public FastStartupState FastStartup { get; set; } = new();
-    public QosState QoS { get; set; } = new();
+    public QosState QoS { get; set; } = new() { OriginalValueCaptured = false };
 
     public Dictionary<string, string?> Services { get; set; } = new(StringComparer.OrdinalIgnoreCase)
     {
@@ -50,6 +50,7 @@ public sealed class OmegaState
         Encoder = System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping,
         PropertyNameCaseInsensitive = true
     };
+    private static readonly object SaveGate = new();
 
     public static string PathFile => AppPaths.ReversibleStatePath;
 
@@ -82,9 +83,12 @@ public sealed class OmegaState
     {
         try
         {
-            Directory.CreateDirectory(AppPaths.StateDir);
-            SavedAt = DateTime.Now.ToString("o", CultureInfo.InvariantCulture);
-            File.WriteAllText(PathFile, JsonSerializer.Serialize(this, Options), new UTF8Encoding(true));
+            lock (SaveGate)
+            {
+                Directory.CreateDirectory(AppPaths.StateDir);
+                SavedAt = DateTime.Now.ToString("o", CultureInfo.InvariantCulture);
+                File.WriteAllText(PathFile, JsonSerializer.Serialize(this, Options), new UTF8Encoding(true));
+            }
         }
         catch (Exception ex)
         {
@@ -138,32 +142,33 @@ public sealed class OmegaState
         Save();
     }
 
-    public void SaveBeforeQoSChange()
+    internal void SaveQosState(QosState snapshot)
     {
-        if (!QoS.OriginalValueExists)
+        lock (SaveGate)
         {
+            Directory.CreateDirectory(AppPaths.StateDir);
+            string pending = PathFile + "." + Guid.NewGuid().ToString("N") + ".tmp";
+            var previous = QoS;
+            string? previousSavedAt = SavedAt;
             try
             {
-                using var key = Registry.LocalMachine.OpenSubKey(@"SOFTWARE\Policies\Microsoft\Windows\Psched");
-                object? value = key?.GetValue("NonBestEffortLimit");
-                if (value is null)
-                {
-                    QoS.OriginalValueExists = false;
-                    QoS.OriginalValue = null;
-                }
-                else
-                {
-                    QoS.OriginalValueExists = true;
-                    QoS.OriginalValue = Convert.ToInt32(value, CultureInfo.InvariantCulture);
-                }
+                QoS = snapshot;
+                SavedAt = DateTime.Now.ToString("o", CultureInfo.InvariantCulture);
+                File.WriteAllText(pending, JsonSerializer.Serialize(this, Options), new UTF8Encoding(true));
+                File.Move(pending, PathFile, overwrite: true);
             }
             catch
             {
-                QoS.OriginalValueExists = false;
-                QoS.OriginalValue = null;
+                QoS = previous;
+                SavedAt = previousSavedAt;
+                try { File.Delete(pending); }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+                {
+                    Log.Write("[QoS] " + ex.Message);
+                }
+                throw;
             }
         }
-        Save();
     }
 
     public static void RestoreServices()

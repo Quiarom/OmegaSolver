@@ -1,0 +1,134 @@
+using Microsoft.Win32;
+using OmegaSolver.Core;
+using Xunit;
+
+namespace OmegaSolver.Tests;
+
+public class QosTests
+{
+    [Fact]
+    public void UnreadablePreviousValueDoesNotSaveOrWrite()
+    {
+        var registry = new SimulatedRegistry { ReadError = new UnauthorizedAccessException() };
+        int saves = 0;
+
+        var result = new QosOperation(registry, _ => saves++, _ => { }).Apply(new QosState());
+
+        Assert.Equal(new QosResult(QosStatus.Failed, "Qos_Unreadable"), result);
+        Assert.Equal(0, saves);
+        Assert.Equal(0, registry.Writes);
+    }
+
+    [Fact]
+    public void FailedCaptureDoesNotWriteRegistry()
+    {
+        var registry = new SimulatedRegistry { Value = 20 };
+        var qos = new QosOperation(registry, _ => throw new IOException(), _ => { });
+
+        Assert.Equal(new QosResult(QosStatus.Failed, "Qos_SaveFailed"), qos.Apply(new QosState()));
+        Assert.Equal(0, registry.Writes);
+    }
+
+    [Fact]
+    public void RestoreFailureIsPartialAndLeavesBackupForRetry()
+    {
+        var registry = new SimulatedRegistry { Value = 0, WriteError = new UnauthorizedAccessException() };
+        var saved = new QosState { OriginalValueCaptured = true, OriginalValueExists = true, OriginalValue = 20 };
+        var qos = new QosOperation(registry, next => saved = next, _ => { });
+
+        Assert.Equal(new QosResult(QosStatus.Partial, "Qos_RestoreFailed"), qos.Restore(saved));
+        Assert.Equal(20, saved.OriginalValue);
+        Assert.Equal(0, registry.Value);
+
+        registry.WriteError = null;
+        Assert.Equal(QosStatus.Done, qos.Restore(saved).Status);
+        Assert.Equal(20, registry.Value);
+        Assert.False(saved.OriginalValueCaptured);
+    }
+
+    [Fact]
+    public void ApplyAndRestoreOriginalAbsenceSucceed()
+    {
+        var registry = new SimulatedRegistry();
+        var saved = new QosState();
+        var qos = new QosOperation(registry, next =>
+        {
+            if (next.OriginalValueCaptured == true) Assert.Null(registry.Value);
+            saved = next;
+        }, _ => { });
+
+        Assert.Equal(QosStatus.Done, qos.Apply(saved).Status);
+        Assert.True(saved.OriginalValueCaptured);
+        Assert.False(saved.OriginalValueExists);
+        Assert.Equal(0, registry.Value);
+
+        Assert.Equal(QosStatus.Done, qos.Restore(saved).Status);
+        Assert.Null(registry.Value);
+        Assert.False(saved.OriginalValueCaptured);
+    }
+
+    [Fact]
+    public void AmbiguousLegacyRecordDoesNotDeleteExistingValue()
+    {
+        var registry = new SimulatedRegistry { Value = 0 };
+        var qos = new QosOperation(registry, _ => throw new InvalidOperationException(), _ => { });
+
+        Assert.Equal(new QosResult(QosStatus.Partial, "Qos_NoBackup"), qos.Restore(new QosState()));
+        Assert.Equal(0, registry.Writes);
+    }
+
+    [Fact]
+    public void RestoredValueWithFailedStateSaveIsPartialAndCanRetry()
+    {
+        var registry = new SimulatedRegistry { Value = 0 };
+        var saved = new QosState { OriginalValueExists = true, OriginalValue = 20 };
+        var qos = new QosOperation(registry, _ => throw new IOException(), _ => { });
+
+        Assert.Equal(new QosResult(QosStatus.Partial, "Qos_ClearFailed"), qos.Restore(saved));
+        Assert.Equal(20, registry.Value);
+        Assert.Equal(20, saved.OriginalValue);
+    }
+
+    [Fact]
+    public void WindowsRegistryDistinguishesMissingValueFromUnsupportedType()
+    {
+        string path = @"Software\OmegaSolver.QosTests-" + Guid.NewGuid().ToString("N");
+        try
+        {
+            var registry = new QosRegistry(Registry.CurrentUser, path);
+            var saved = new QosState();
+            var qos = new QosOperation(registry, next => saved = next, _ => { });
+            Assert.Null(registry.Read());
+
+            using var key = Registry.CurrentUser.CreateSubKey(path);
+            key.SetValue(QosRegistry.ValueName, "20", RegistryValueKind.String);
+            Assert.Equal("Qos_Unreadable", qos.Apply(saved).Detail);
+            Assert.Equal("20", key.GetValue(QosRegistry.ValueName));
+
+            key.DeleteValue(QosRegistry.ValueName);
+            Assert.Equal(QosStatus.Done, qos.Apply(saved).Status);
+            Assert.Equal(0, registry.Read());
+            Assert.Equal(QosStatus.Done, qos.Apply(saved).Status);
+            Assert.Equal(QosStatus.Done, qos.Restore(saved).Status);
+            Assert.Null(registry.Read());
+        }
+        finally { Registry.CurrentUser.DeleteSubKeyTree(path, throwOnMissingSubKey: false); }
+    }
+
+    private sealed class SimulatedRegistry : IQosRegistry
+    {
+        public int? Value { get; set; }
+        public Exception? ReadError { get; init; }
+        public Exception? WriteError { get; set; }
+        public int Writes { get; private set; }
+
+        public int? Read() => ReadError is null ? Value : throw ReadError;
+
+        public void Write(int? value)
+        {
+            Writes++;
+            if (WriteError is not null) throw WriteError;
+            Value = value;
+        }
+    }
+}
