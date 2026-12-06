@@ -177,21 +177,19 @@ public sealed class OmegaState
         Save();
     }
 
-    internal void SaveQosState(QosState snapshot)
+    internal void SaveQosState(QosState snapshot) => SaveQosState(snapshot, PathFile);
+
+    internal void SaveQosState(QosState snapshot, string path)
     {
         lock (SaveGate)
         {
-            var previous = QoS;
-            try
-            {
-                QoS = snapshot;
-                SaveState(PathFile);
-            }
-            catch
-            {
-                QoS = previous;
-                throw;
-            }
+            var latest = Load(path);
+            if (latest.QoS.BackupUnreadable)
+                throw new IOException("No se pudo leer el respaldo de QoS.");
+            latest.QoS = snapshot;
+            latest.SaveState(path);
+            QoS = snapshot;
+            SavedAt = latest.SavedAt;
         }
     }
 

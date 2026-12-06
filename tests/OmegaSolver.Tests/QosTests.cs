@@ -161,6 +161,7 @@ public class QosTests
         finally { if (created) mutex.ReleaseMutex(); }
     }
 
+    [Fact]
     public void UnreadableQosDoesNotPreventSavingUnrelatedBackups()
     {
         using var fixture = new StateFixture();
@@ -178,6 +179,24 @@ public class QosTests
     }
 
     [Fact]
+    public void QosSavePreservesNewerBackupsFromAnotherSnapshot()
+    {
+        using var fixture = new StateFixture();
+        var stale = OmegaState.Load(fixture.Path);
+        var newer = OmegaState.Load(fixture.Path);
+        newer.PowerPlan.OriginalSchemeGuid = "new-power-backup";
+        newer.Services["bits"] = "Running";
+        newer.Save(fixture.Path);
+
+        stale.SaveQosState(new QosState { OriginalValueCaptured = true, OriginalValueExists = true, OriginalValue = 20 },
+            fixture.Path);
+
+        var persisted = OmegaState.Load(fixture.Path);
+        Assert.Equal("new-power-backup", persisted.PowerPlan.OriginalSchemeGuid);
+        Assert.Equal("Running", persisted.Services["bits"]);
+        Assert.Equal(20, persisted.QoS.OriginalValue);
+    }
+
     private sealed class StateFixture : IDisposable
     {
         private readonly DirectoryInfo _directory = Directory.CreateTempSubdirectory("omegasolver-qos-");
