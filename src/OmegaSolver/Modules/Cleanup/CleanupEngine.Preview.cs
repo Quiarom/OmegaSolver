@@ -14,20 +14,24 @@ public static partial class CleanupEngine
 {
     private static readonly EnumerationOptions PreviewEnumeration = new() { AttributesToSkip = 0 };
 
-    internal static Task<CleanupPlan> AnalyzeLocalAsync(CancellationToken token) => Task.Run(() =>
+    internal static Task<CleanupPlan> AnalyzeLocalAsync(CancellationToken token) =>
+        AnalyzeLocalAsync(Settings.FilePath, token);
+
+    internal static Task<CleanupPlan> AnalyzeLocalAsync(string settingsPath, CancellationToken token,
+        Func<string, uint>? driveType = null) => Task.Run(() =>
     {
         var exclusions = new List<CleanupExclusion>();
         void Exclude(string path, string reason) => exclusions.Add(new(path, reason));
         var settings = new Settings();
-        string settingsPath = Settings.FilePath;
-        using (var parent = CleanupPreviewAccess.LockDirectory(Path.GetDirectoryName(settingsPath)!, out string directoryReason))
+        using (var parent = CleanupPreviewAccess.LockDirectory(Path.GetDirectoryName(settingsPath)!, out string directoryReason,
+            allowRemovable: true, driveType: driveType))
         {
             if (parent is not null)
             {
                 try
                 {
                     using var file = CleanupPreviewAccess.OpenSettings(settingsPath);
-                    if (CleanupPreviewAccess.TryReadIdentity(file, out _, out string reason))
+                    if (CleanupPreviewAccess.TryReadSettingsAttributes(file, out string reason))
                     {
                         using var stream = new FileStream(file, FileAccess.Read);
                         settings = Settings.ReadForCleanupPreview(stream);

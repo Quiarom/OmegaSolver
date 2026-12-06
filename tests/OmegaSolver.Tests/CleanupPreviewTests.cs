@@ -38,6 +38,25 @@ public class CleanupPreviewTests
     }
 
     [Fact]
+    public async Task AnalyzeReadsRemovablePortableSettingsForCustomPaths()
+    {
+        using var fixture = new Fixture(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile),
+            "cleanup-preview-" + Guid.NewGuid().ToString("N")));
+        string candidate = fixture.Write(@"custom\nested\candidate.bin");
+        string settings = fixture.Write(@"portable\settings.json");
+        string custom = Path.GetDirectoryName(Path.GetDirectoryName(candidate))!;
+        string json = System.Text.Json.JsonSerializer.Serialize(new { CustomCleanPaths = new[] { custom } });
+        File.WriteAllText(settings, json);
+        DateTime written = File.GetLastWriteTimeUtc(settings);
+
+        var plan = await CleanupEngine.AnalyzeLocalAsync(settings, CancellationToken.None, _ => 2);
+
+        Assert.Contains(plan.Files, file => file.Path == candidate && file.Target.IsCustom);
+        Assert.Equal(written, File.GetLastWriteTimeUtc(settings));
+        Assert.Equal(json, File.ReadAllText(settings));
+    }
+
+    [Fact]
     public async Task ApplyDeletesOnlyUnchangedCandidatesAndReportsChanges()
     {
         using var fixture = new Fixture();
@@ -126,7 +145,10 @@ public class CleanupPreviewTests
 
     private sealed class Fixture : IDisposable
     {
-        public string Root { get; } = Directory.CreateTempSubdirectory("cleanup-preview-").FullName;
+        public Fixture(string? root = null) =>
+            Root = (root is null ? Directory.CreateTempSubdirectory("cleanup-preview-") : Directory.CreateDirectory(root)).FullName;
+
+        public string Root { get; }
         public CleanupTarget Target => new(Root, Root, false);
 
         public string Write(string relativePath)

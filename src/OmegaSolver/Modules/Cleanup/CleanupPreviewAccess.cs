@@ -19,17 +19,18 @@ internal static class CleanupPreviewAccess
 
     internal readonly record struct DirectoryIdentity(ulong Volume, ulong Low, ulong High);
 
-    internal static bool IsLocal(string path) =>
+    private static bool IsLocal(string path, bool allowRemovable, Func<string, uint> driveType) =>
         path.Length > 3 && Path.IsPathFullyQualified(path) && Path.GetPathRoot(path)?.Length == 3 &&
         char.IsAsciiLetter(path[0]) && path[1] == ':' && !path.AsSpan(2).Contains(':') &&
-        GetDriveTypeW(path[..3]) == 3;
+        (driveType(path[..3]) switch { 3 => true, 2 => allowRemovable, _ => false });
 
     internal static bool IsUnsafe(FileAttributes attributes) => (attributes & UnsafeAttributes) != 0;
 
-    internal static DirectoryLease? LockDirectory(string path, out string reason)
+    internal static DirectoryLease? LockDirectory(string path, out string reason, bool allowRemovable = false,
+        Func<string, uint>? driveType = null)
     {
         reason = "CleanupPreview_OmitNotLocal";
-        if (!IsLocal(path)) return null;
+        if (!IsLocal(path, allowRemovable, driveType ?? GetDriveTypeW)) return null;
 
         var ancestors = new Stack<string>();
         for (DirectoryInfo? directory = new(path); directory != null; directory = directory.Parent)
@@ -68,6 +69,18 @@ internal static class CleanupPreviewAccess
 
     internal static SafeFileHandle OpenSettings(string path) =>
         Open(path, 0x80000000, FileShare.Read, OpenReparsePoint);
+
+    internal static bool TryReadSettingsAttributes(SafeFileHandle handle, out string reason)
+    {
+        reason = ReadFailure(handle);
+        if (handle.IsInvalid || !GetBasic(handle, 0, out var basic, Marshal.SizeOf<BasicInfo>())) return false;
+        if (IsUnsafe(basic.Attributes))
+        {
+            reason = "CleanupPreview_OmitLink";
+            return false;
+        }
+        return (basic.Attributes & FileAttributes.Directory) == 0;
+    }
 
     internal static bool TryReadIdentity(SafeFileHandle handle, out Identity identity, out string reason)
     {
