@@ -17,16 +17,16 @@ internal enum QosStatus { Done, Partial, Failed }
 
 internal readonly record struct QosResult(QosStatus Status, string? Detail = null);
 
-internal sealed class QosOperationGate
+internal sealed class QosOperationGate(string? lockPath = null)
 {
-    private readonly object _gate = new();
-
     internal QosResult Run(bool restoring, Func<QosResult> work)
     {
-        if (!Monitor.TryEnter(_gate))
+        using var lease = MachineFileLock.TryOpen(lockPath is null
+            ? () => MachineFileLock.Open("QoS")
+            : () => File.Open(lockPath, FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None));
+        if (lease is null)
             return new(restoring ? QosStatus.Partial : QosStatus.Failed, "Qos_Busy");
-        try { return work(); }
-        finally { Monitor.Exit(_gate); }
+        return work();
     }
 }
 
