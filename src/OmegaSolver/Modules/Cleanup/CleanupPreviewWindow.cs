@@ -98,8 +98,12 @@ internal sealed class CleanupPreviewWindow : Window
                 Path.GetDirectoryName(file.Path)!, Path.GetFileName(file.Path), Humanize.Bytes(file.Identity.Length))));
             DisplayOmissions(_plan.Exclusions);
             _tabs.SelectedIndex = _plan.Files.Count == 0 && _plan.Exclusions.Count > 0 ? 1 : 0;
-            _status.Text = Loc.Get("CleanupPreview_Summary", _plan.Files.Count,
-                Humanize.Bytes(_plan.Files.Sum(x => x.Identity.Length)), _plan.Exclusions.Count);
+            int files = _plan.Files.Count;
+            int exclusions = _plan.Exclusions.Count;
+            _status.Text = Loc.Get("CleanupPreview_Summary",
+                Loc.Get(files == 1 ? "CleanupPreview_OneCandidate" : "CleanupPreview_CandidateCount", files),
+                Humanize.Bytes(_plan.Files.Sum(x => x.Identity.Length)),
+                Loc.Get(exclusions == 1 ? "CleanupPreview_OneExclusion" : "CleanupPreview_ExclusionCount", exclusions));
         }
         catch (OperationCanceledException) { _status.Text = Loc.Get("CleanupPreview_Cancelled"); }
         catch (Exception ex) { _status.Text = Loc.Get("CleanupPreview_Error", ex.Message); }
