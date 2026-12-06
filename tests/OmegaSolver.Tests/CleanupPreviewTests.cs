@@ -162,6 +162,29 @@ public class CleanupPreviewTests
     }
 
     [Fact]
+    public async Task OneClickApplyReportTotalsSmallTargetsBeforeRounding()
+    {
+        using var fixture = new Fixture();
+        var targets = Enumerable.Range(0, 50).Select(i =>
+        {
+            string relative = Path.Combine($"custom-{i}", "cache.bin");
+            string path = fixture.Write(relative);
+            File.WriteAllBytes(path, new byte[4096]);
+            return new CleanupTarget(Path.GetDirectoryName(path)!, "", false) { IsCustom = true };
+        }).ToArray();
+        var plan = CleanupEngine.AnalyzeLocal(targets, CancellationToken.None);
+
+        var result = await CleanupOps.ApplyOneClickPreviewAsync(plan,
+            () => { }, () => Task.FromResult<(bool, CleanItem?)>((true, null)), () => true, () => false, () => { });
+        string report = CleanupReportWindow.Save(result.Report, "One click", DateTime.Now, TimeSpan.Zero,
+            Path.Combine(fixture.Root, "reports"));
+        using var json = System.Text.Json.JsonDocument.Parse(File.ReadAllText(report));
+
+        Assert.Equal(50, json.RootElement.GetProperty("TotalFiles").GetInt32());
+        Assert.Equal(0.20, json.RootElement.GetProperty("TotalMB").GetDouble());
+    }
+
+    [Fact]
     public async Task OneClickApplyRestoresServicesWhenDescribedStepThrows()
     {
         var plan = new CleanupPlan([], []);

@@ -413,7 +413,7 @@ public static class CleanupOps
                 ? Path.TrimEndingDirectorySeparator(item.Target.Path)
                 : Loc.Get("CleanupPreview_AdditionalCaches"), StringComparer.OrdinalIgnoreCase)
             .Select(group => new CleanItem(group.Key, group.Sum(item => item.Count),
-                Math.Round(group.Sum(item => item.Bytes) / 1048576d, 2))).ToList();
+                group.Sum(item => item.Bytes) / 1048576d)).ToList();
         if (prefetch is not null) report.Add(prefetch);
         if (emptied) report.Add(new(null, 0, 0, RecycleBin: true));
         return new(files, failed.AsReadOnly(), report.AsReadOnly());
@@ -428,7 +428,7 @@ public static class CleanupOps
         SystemTools.TakeOwnership(path);
         var result = await CleanupEngine.RunAsync([new CleanupTarget(path, path, false)], null, CancellationToken.None);
         return (result.Errors.Count == 0 && result.FilesSkipped == 0,
-            new CleanItem(path, result.FilesDeleted, Math.Round(result.BytesFreed / 1048576d, 2)));
+            new CleanItem(path, result.FilesDeleted, result.BytesFreed / 1048576d));
     }
 
     // ---------- Rutas personalizadas ----------
