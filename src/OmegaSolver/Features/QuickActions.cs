@@ -49,7 +49,7 @@ public static class QuickActions
             if (window.FindName("lblQuickHeading") is TextBlock heading)
                 heading.Text = Loc.Get("Quick_Heading");
             if (window.FindName("btnQuickClean") is Button clean)
-                clean.Content = Loc.Get("CleanupPreview_Title");
+                clean.Content = Loc.Get("Quick_Clean");
             if (window.FindName("btnQuickRepair") is Button repair)
                 repair.Content = Loc.Get("Quick_Repair");
             if (window.FindName("btnQuickAll") is Button all)

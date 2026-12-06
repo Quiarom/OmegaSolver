@@ -654,7 +654,7 @@ public partial class MainWindow : Window
             btnFlushDnsBasic.Content = Loc.Get("Btn_FixInternet");
             btnResetNetBasic.Content = Loc.Get("Btn_RestartNetwork");
             btnQoSBasic.Content = Loc.Get("Btn_SpeedNetwork");
-            btnFullCleanBasic.Content = Loc.Get("CleanupPreview_Title");
+            btnFullCleanBasic.Content = Loc.Get("Btn_CleanAll");
             lblTipHeading.Text = Loc.Get("Tip_Heading");
             lblTipText.Text = Loc.Get("Tip_Text");
 
@@ -682,7 +682,7 @@ public partial class MainWindow : Window
             btnDeleteLockedFileAdv.Content = Loc.Get("Btn_LockedFiles");
             btnCleanupDriversAdv.Content = Loc.Get("Btn_DriverCleanup");
             btnFullRepairAdv.Content = Loc.Get("Btn_OneClickRepair");
-            btnFullCleanAdv.Content = Loc.Get("CleanupPreview_Title");
+            btnFullCleanAdv.Content = Loc.Get("Btn_OneClickClean");
 
             lblRecHeading.Text = Loc.Get("Rec_Heading");
             lblLogHeading.Text = Loc.Get("Log_Heading");
