@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.IO;
 using System.Security.AccessControl;
 using System.Security.Principal;
@@ -46,6 +47,18 @@ internal static class MachineFileLock
     {
         try { return open(); }
         catch (IOException ex) when (ex.HResult == unchecked((int)0x80070020)) { return null; }
+    }
+
+    internal static FileStream WaitFor(Func<FileStream> open, TimeSpan timeout)
+    {
+        var elapsed = Stopwatch.StartNew();
+        do
+        {
+            if (TryOpen(open) is { } lease) return lease;
+            Thread.Sleep(25);
+        } while (elapsed.Elapsed < timeout);
+
+        throw new IOException("No se pudo obtener a tiempo el bloqueo del estado reversible.");
     }
 
     private static bool IsTrusted(IdentityReference? identity) =>

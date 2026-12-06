@@ -119,14 +119,17 @@ public sealed class OmegaState
         return new OmegaState { QoS = new QosState { BackupUnreadable = true } };
     }
 
-    public void Save() => Save(PathFile);
+    public void Save() => Save(PathFile, protectedLocation: true);
 
-    internal void Save(string path)
+    internal void Save(string path) => Save(path, protectedLocation: false);
+
+    private void Save(string path, bool protectedLocation)
     {
         try
         {
             lock (SaveGate)
             {
+                using var lease = LockState(path, protectedLocation);
                 var saved = Load(path, out bool missing).QoS;
                 if ((!missing && !saved.BackupUnreadable) || !QoS.HasBackup)
                     QoS = saved;
@@ -138,6 +141,12 @@ public sealed class OmegaState
             Log.Write("[WARN] Error guardando estado reversible: " + ex.Message);
         }
     }
+
+    private static FileStream LockState(string path, bool protectedLocation) =>
+        MachineFileLock.WaitFor(protectedLocation
+            ? () => MachineFileLock.Open("State")
+            : () => File.Open(path + ".lock", FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None),
+            TimeSpan.FromSeconds(5));
 
     internal void SaveState(string path, Action<string, string>? write = null)
     {
@@ -212,17 +221,21 @@ public sealed class OmegaState
         Save();
     }
 
-    internal void SaveQosState(QosState snapshot) => SaveQosState(snapshot, PathFile);
+    internal void SaveQosState(QosState snapshot) => SaveQosState(snapshot, PathFile, protectedLocation: true);
 
-    internal void SaveQosState(QosState snapshot, string path)
+    internal void SaveQosState(QosState snapshot, string path, Action<string, string>? write = null) =>
+        SaveQosState(snapshot, path, protectedLocation: false, write);
+
+    private void SaveQosState(QosState snapshot, string path, bool protectedLocation, Action<string, string>? write = null)
     {
         lock (SaveGate)
         {
+            using var lease = LockState(path, protectedLocation);
             var latest = Load(path);
             if (latest.QoS.BackupUnreadable)
                 throw new IOException("No se pudo leer el respaldo de QoS.");
             latest.QoS = snapshot;
-            latest.SaveState(path);
+            latest.SaveState(path, write);
             QoS = snapshot;
             SavedAt = latest.SavedAt;
         }
