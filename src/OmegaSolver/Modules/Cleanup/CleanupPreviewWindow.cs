@@ -132,6 +132,7 @@ internal sealed class CleanupPreviewWindow : Window
             _status.Text = Loc.Get("CleanupPreview_Result", result.Deleted, result.Skipped.Count);
             CleanupOps.WriteReport(report);
             CleanupReportWindow.Show(this, report, Loc.Get("Task_FullClean_Title"), started, DateTime.Now - started);
+            _ = DiagnosticsService.RunAsync(false);
         }
         catch (Exception ex) { _status.Text = Loc.Get("CleanupPreview_Error", ex.Message); }
         finally
