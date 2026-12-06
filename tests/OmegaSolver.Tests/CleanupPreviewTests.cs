@@ -1,4 +1,5 @@
 using OmegaSolver.Modules.Cleanup;
+using OmegaSolver.Modules.Toolbox;
 using Xunit;
 
 namespace OmegaSolver.Tests;
@@ -88,6 +89,39 @@ public class CleanupPreviewTests
         Assert.Equal(0, result.Deleted);
         Assert.Equal(new CleanupExclusion(candidate, "CleanupPreview_OmitLink"), Assert.Single(result.Skipped));
         Assert.Equal("data", File.ReadAllText(outside));
+    }
+
+    [Fact]
+    public async Task OneClickApplyRunsDescribedStepsEvenWithoutFileCandidates()
+    {
+        using var fixture = new Fixture();
+        var calls = new List<string>();
+        var plan = CleanupEngine.AnalyzeLocal([fixture.Target], CancellationToken.None);
+        Assert.Empty(plan.Files);
+        Assert.Empty(calls);
+
+        var result = await CleanupOps.ApplyOneClickPreviewAsync(plan,
+            () => calls.Add("stop"),
+            () => { calls.Add("prefetch"); return Task.FromResult(true); },
+            () => { calls.Add("dns"); return false; },
+            () => { calls.Add("bin"); return true; },
+            () => calls.Add("restore"));
+
+        Assert.Equal(new[] { "stop", "prefetch", "dns", "bin", "restore" }, calls);
+        Assert.Equal("CleanupPreview_StepDns", Assert.Single(result.FailedSteps));
+        Assert.Equal(0, result.Files.Deleted);
+    }
+
+    [Fact]
+    public async Task OneClickApplyRestoresServicesWhenDescribedStepThrows()
+    {
+        var plan = new CleanupPlan([], []);
+        bool restored = false;
+
+        await Assert.ThrowsAsync<IOException>(() => CleanupOps.ApplyOneClickPreviewAsync(plan,
+            () => { }, () => throw new IOException(), () => true, () => true, () => restored = true));
+
+        Assert.True(restored);
     }
 
     private sealed class Fixture : IDisposable

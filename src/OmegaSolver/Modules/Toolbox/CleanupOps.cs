@@ -348,6 +348,65 @@ public static class CleanupOps
         return cleared;
     }
 
+    // ---------- Limpieza en 1 clic ----------
+
+    internal static Task<(CleanupApplyResult Files, IReadOnlyList<string> FailedSteps)> ApplyOneClickPreviewAsync(
+        CleanupPlan plan) => Task.Run(async () =>
+    {
+        string[] services = ["wuauserv", "bits", "cryptsvc", "appidsvc"];
+        var saved = services.ToDictionary(name => name, name => SystemTools.ServiceStatus(name) ?? "Running");
+        return await ApplyOneClickPreviewAsync(plan, () =>
+        {
+            foreach (string name in services) SystemTools.StopService(name);
+            SystemTools.Wait(TimeSpan.FromMilliseconds(800));
+        }, CleanPrefetchAsync, CleanupEngine.FlushDns, CleanupEngine.EmptyRecycleBin, () =>
+        {
+            foreach (string name in services)
+                if (saved[name] == "Running" && SystemTools.ServiceStatus(name) != "Running")
+                    SystemTools.StartService(name);
+        });
+    });
+
+    internal static async Task<(CleanupApplyResult Files, IReadOnlyList<string> FailedSteps)> ApplyOneClickPreviewAsync(
+        CleanupPlan plan, Action stopServices, Func<Task<bool>> cleanPrefetch, Func<bool> flushDns,
+        Func<bool> emptyRecycleBin, Action restoreServices)
+    {
+        var failed = new List<string>();
+        CleanupApplyResult standard;
+        try
+        {
+            stopServices();
+            standard = await CleanupEngine.ApplyPreviewAsync(plan with
+            {
+                Files = plan.Files.Where(file => !file.Target.IsCustom).ToArray()
+            });
+            if (!await cleanPrefetch()) failed.Add("CleanupPreview_StepPrefetch");
+            if (!flushDns()) failed.Add("CleanupPreview_StepDns");
+            if (!emptyRecycleBin()) failed.Add("CleanupPreview_StepBin");
+        }
+        finally
+        {
+            restoreServices();
+        }
+        var custom = await CleanupEngine.ApplyPreviewAsync(plan with
+        {
+            Files = plan.Files.Where(file => file.Target.IsCustom).ToArray()
+        });
+        return (new CleanupApplyResult(standard.Deleted + custom.Deleted,
+            standard.Skipped.Concat(custom.Skipped).ToArray()), failed.AsReadOnly());
+    }
+
+    private static async Task<bool> CleanPrefetchAsync()
+    {
+        string path = Path.Combine(WinDir, "Prefetch");
+        using var lease = CleanupPreviewAccess.LockDirectory(path, out string reason);
+        if (lease is null) return reason == "CleanupPreview_OmitMissing";
+
+        SystemTools.TakeOwnership(path);
+        var result = await CleanupEngine.RunAsync([new CleanupTarget(path, path, false)], null, CancellationToken.None);
+        return result.Errors.Count == 0 && result.FilesSkipped == 0;
+    }
+
     // ---------- Rutas personalizadas ----------
 
     private static IEnumerable<CleanItem> CleanCustomPaths(IProgress<string>? progress)

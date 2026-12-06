@@ -3,16 +3,19 @@ using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Data;
 using OmegaSolver.Core;
+using OmegaSolver.Modules.Toolbox;
 
 namespace OmegaSolver.Modules.Cleanup;
 
 internal sealed class CleanupPreviewWindow : Window
 {
     private readonly Func<CancellationToken, Task<CleanupPlan>> _analyze;
+    private readonly Func<CleanupPlan, Task<(CleanupApplyResult Files, IReadOnlyList<string> FailedSteps)>> _apply;
     private readonly TabControl _tabs = new();
     private readonly DataGrid _candidates = CreateGrid("CleanupPreview_SizeColumn");
     private readonly DataGrid _exclusions = CreateGrid("CleanupPreview_ReasonColumn");
     private readonly TabItem _omissions = new();
+    private readonly TabItem _described = new() { Header = Loc.Get("CleanupPreview_Described") };
     private readonly TextBlock _status = Line("CleanupPreview_Initial");
     private readonly Button _analyzeButton = Action("CleanupPreview_Analyze");
     private readonly Button _applyButton = Action("CleanupPreview_Apply");
@@ -21,10 +24,12 @@ internal sealed class CleanupPreviewWindow : Window
     private CleanupPlan? _plan;
     private bool _applying;
 
-    internal CleanupPreviewWindow(Window owner, Func<CancellationToken, Task<CleanupPlan>> analyze)
+    internal CleanupPreviewWindow(Window owner, Func<CancellationToken, Task<CleanupPlan>> analyze,
+        Func<CleanupPlan, Task<(CleanupApplyResult Files, IReadOnlyList<string> FailedSteps)>>? apply = null)
     {
         Owner = owner;
         _analyze = analyze;
+        _apply = apply ?? CleanupOps.ApplyOneClickPreviewAsync;
         Title = Loc.Get("CleanupPreview_Title");
         WindowStartupLocation = WindowStartupLocation.CenterOwner;
         Width = 865;
@@ -57,6 +62,8 @@ internal sealed class CleanupPreviewWindow : Window
         _tabs.Margin = new Thickness(0, 12, 0, 0);
         _tabs.Items.Add(new TabItem { Header = Loc.Get("CleanupPreview_Candidates"), Content = _candidates });
         _tabs.Items.Add(_omissions);
+        _tabs.Items.Add(_described);
+        ShowDescribedSteps([]);
         layout.Children.Add(_tabs);
         Content = layout;
 
@@ -81,6 +88,7 @@ internal sealed class CleanupPreviewWindow : Window
         _cancellation = cancellation;
         _plan = null;
         Ready(false);
+        ShowDescribedSteps([]);
         _closeButton.Content = Loc.Get("Opt_Cancel");
         _status.Text = Loc.Get("CleanupPreview_Analyzing");
         try
@@ -113,9 +121,10 @@ internal sealed class CleanupPreviewWindow : Window
         _status.Text = Loc.Get("CleanupPreview_Applying");
         try
         {
-            var result = await CleanupEngine.ApplyPreviewAsync(plan);
+            var (result, failedSteps) = await _apply(plan);
             DisplayOmissions(result.Skipped);
-            _tabs.SelectedItem = _omissions;
+            ShowDescribedSteps(failedSteps);
+            _tabs.SelectedItem = failedSteps.Count > 0 ? _described : _omissions;
             _status.Text = Loc.Get("CleanupPreview_Result", result.Deleted, result.Skipped.Count);
         }
         catch (Exception ex) { _status.Text = Loc.Get("CleanupPreview_Error", ex.Message); }
@@ -130,12 +139,30 @@ internal sealed class CleanupPreviewWindow : Window
     private void Ready(bool enabled)
     {
         _analyzeButton.IsEnabled = enabled;
-        _applyButton.IsEnabled = enabled && _plan is { Files.Count: > 0 };
+        _applyButton.IsEnabled = enabled && _plan is not null;
         if (!enabled)
         {
             _candidates.ItemsSource = null;
             _exclusions.ItemsSource = null;
         }
+    }
+
+    private void ShowDescribedSteps(IReadOnlyList<string> failedSteps)
+    {
+        var content = new StackPanel { Margin = new Thickness(10) };
+        content.Children.Add(Line("CleanupPreview_StepEstimate"));
+        foreach (string key in new[] { "Services", "Prefetch", "Dns", "Bin" })
+            content.Children.Add(Line("CleanupPreview_Step" + key));
+
+        if (failedSteps.Count > 0)
+        {
+            var heading = Line("CleanupPreview_StepFailed");
+            heading.FontWeight = FontWeights.SemiBold;
+            content.Children.Add(heading);
+            foreach (string step in failedSteps)
+                content.Children.Add(Line(step));
+        }
+        _described.Content = new ScrollViewer { Content = content, VerticalScrollBarVisibility = ScrollBarVisibility.Auto };
     }
 
     private void DisplayOmissions(IReadOnlyList<CleanupExclusion> exclusions)
