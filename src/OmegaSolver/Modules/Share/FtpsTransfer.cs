@@ -26,7 +26,7 @@ internal static class FtpsTransfer
 
     internal static void UploadFile(FtpClient client, string remotePath, string localFile)
     {
-        ValidatePath(remotePath);
+        remotePath = NormalizePath(remotePath);
         long sourceLength = new FileInfo(localFile).Length;
         string stagedPath = SiblingPath(remotePath, "part");
         bool deleteStagedOnFailure = true;
@@ -145,10 +145,10 @@ internal static class FtpsTransfer
 
     internal static string EnsureDestination(FtpClient client, IEnumerable<string> segments, HashSet<string> known)
     {
-        string[] names = segments.ToArray();
-        foreach (string segment in names) ValidateSegment(segment);
+        string[] names = segments.Select(NormalizeSegment).ToArray();
         string workingDirectory = client.GetWorkingDirectory().TrimEnd('/');
-        if (workingDirectory.Length > 0) ValidatePath(workingDirectory);
+        if (workingDirectory.Length > 0 && NormalizePath(workingDirectory) != workingDirectory)
+            throw new IOException("El directorio actual del servidor FTPS contiene espacios finales en un segmento.");
         string path = workingDirectory;
         foreach (string segment in names)
         {
@@ -160,23 +160,25 @@ internal static class FtpsTransfer
 
     internal static void EnsureDirectory(FtpClient client, string remotePath, HashSet<string> known)
     {
-        ValidatePath(remotePath);
+        remotePath = NormalizePath(remotePath);
         if (known.Contains(remotePath)) return;
         client.CreateDirectory(remotePath, force: false);
         known.Add(remotePath);
     }
 
-    private static void ValidatePath(string path)
+    private static string NormalizePath(string path)
     {
         if (!path.StartsWith('/')) throw new IOException("La ruta FTPS debe comenzar por /.");
-        foreach (string segment in path[1..].Split('/')) ValidateSegment(segment);
+        return "/" + string.Join("/", path[1..].Split('/').Select(NormalizeSegment));
     }
 
-    private static void ValidateSegment(string segment)
+    private static string NormalizeSegment(string segment)
     {
-        if (string.IsNullOrWhiteSpace(segment) || segment.TrimEnd() is "." or ".." ||
+        string normalized = segment.TrimEnd(' ');
+        if (string.IsNullOrWhiteSpace(normalized) || normalized.TrimEnd() is "." or ".." ||
             segment.Contains('/') || segment.Contains('\\') || segment.Any(char.IsControl))
             throw new IOException("La ruta FTPS contiene un segmento no válido.");
+        return normalized;
     }
 
     internal static string DescribeFailure(Exception exception) =>

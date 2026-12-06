@@ -76,6 +76,33 @@ public class FtpsPublishTests
     }
 
     [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void TrailingSpacesAreTrimmedBeforeDirectoryCreationAndUpload(bool createBaseDirectory)
+    {
+        using var server = new ScriptedServer(uploadOnly: true);
+        using var client = server.Connect();
+        var known = new HashSet<string>();
+        const string input = "/trailing. ";
+        string path;
+        if (createBaseDirectory)
+        {
+            path = FtpsTransfer.EnsureDestination(client, ["trailing. "], known);
+            Assert.Equal("/trailing.", path);
+        }
+        else
+        {
+            path = input;
+            FtpsTransfer.EnsureDirectory(client, path, known);
+        }
+        WithFile(local => FtpsTransfer.UploadFile(client, path + "/report.pdf ", local));
+        Assert.Contains("MKD /trailing.", server.Commands);
+        Assert.Contains("STOR /trailing./report.pdf", server.Commands);
+        Assert.Equal("replacement", Encoding.UTF8.GetString(server.Files["/trailing./report.pdf"]));
+        Assert.Single(server.Files);
+    }
+
+    [Theory]
     [InlineData(".")]
     [InlineData("..")]
     [InlineData(".. ")]
