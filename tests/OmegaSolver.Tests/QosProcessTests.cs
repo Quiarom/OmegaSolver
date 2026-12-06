@@ -76,13 +76,15 @@ public class QosProcessTests
         var registry = new QosRegistry(Registry.CurrentUser, key);
         Process? child = null;
         string? childStatus = null;
+        Exception? revertError = null;
         try
         {
             registry.Write(20);
             var gate = new QosOperationGate(Path.Combine(directory.FullName, "qos.lock"));
             Assert.Equal(QosStatus.Done, RunOperation(gate, registry, path, restoring: false).Status);
 
-            var result = RunOperation(gate, registry, path, restoring: true, write: (file, payload) =>
+            var result = RunOperation(gate, registry, path, restoring: true, log: error => revertError = error,
+                write: (file, payload) =>
             {
                 child = StartChild("save-power", path, lockPath);
                 childStatus = child.StandardOutput.ReadLineAsync().WaitAsync(Timeout).GetAwaiter().GetResult();
@@ -92,7 +94,7 @@ public class QosProcessTests
             Assert.NotNull(child);
             await child.WaitForExitAsync().WaitAsync(Timeout);
             Assert.Equal(0, child.ExitCode);
-            Assert.Equal(QosStatus.Done, result.Status);
+            Assert.True(result.Status == QosStatus.Done, $"{result}: {revertError}");
             Assert.Equal(20, registry.Read());
             var state = OmegaState.Load(path);
             Assert.False(state.QoS.OriginalValueCaptured);
@@ -140,7 +142,9 @@ public class QosProcessTests
             var state = OmegaState.Load(path);
             state.PowerPlan.OriginalSchemeGuid = "new-power-backup";
             state.Save(path);
-            if (OmegaState.Load(path).PowerPlan.OriginalSchemeGuid != "new-power-backup") return 1;
+            var saved = OmegaState.Load(path);
+            if (waiting && saved.QoS.OriginalValueCaptured != false) return 1;
+            if (saved.PowerPlan.OriginalSchemeGuid != "new-power-backup") return 1;
             if (!waiting) Console.WriteLine("power-saved-without-lock");
             return 0;
         }
@@ -157,7 +161,7 @@ public class QosProcessTests
     }
 
     private static QosResult RunOperation(QosOperationGate gate, QosRegistry registry, string path,
-        bool restoring, Action? beforeSave = null, Action<string, string>? write = null)
+        bool restoring, Action? beforeSave = null, Action<string, string>? write = null, Action<Exception>? log = null)
     {
         return gate.Run(restoring, () =>
         {
@@ -166,7 +170,7 @@ public class QosProcessTests
             {
                 beforeSave?.Invoke();
                 state.SaveQosState(snapshot, path, write);
-            }, error => Console.Error.WriteLine(error));
+            }, log ?? (error => Console.Error.WriteLine(error)));
             return restoring ? operation.Restore(state.QoS) : operation.Apply(state.QoS);
         });
     }

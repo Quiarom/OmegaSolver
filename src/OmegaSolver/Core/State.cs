@@ -87,11 +87,28 @@ public sealed class OmegaState
 
     public static string PathFile => AppPaths.ReversibleStatePath;
 
-    public static OmegaState Load() => Load(PathFile);
+    public static OmegaState Load() => Load(PathFile, protectedLocation: true);
 
-    internal static OmegaState Load(string path) => Load(path, out _);
+    internal static OmegaState Load(string path) => Load(path, protectedLocation: false);
 
-    private static OmegaState Load(string path, out bool missing)
+    private static OmegaState Load(string path, bool protectedLocation)
+    {
+        try
+        {
+            lock (SaveGate)
+            {
+                using var lease = LockState(path, protectedLocation);
+                return ReadState(path, out _);
+            }
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            Log.Write("No se pudo leer reversible-state.json: " + ex.Message);
+            return new OmegaState { QoS = new QosState { BackupUnreadable = true } };
+        }
+    }
+
+    private static OmegaState ReadState(string path, out bool missing)
     {
         missing = false;
         try
@@ -130,7 +147,7 @@ public sealed class OmegaState
             lock (SaveGate)
             {
                 using var lease = LockState(path, protectedLocation);
-                var saved = Load(path, out bool missing).QoS;
+                var saved = ReadState(path, out bool missing).QoS;
                 if ((!missing && !saved.BackupUnreadable) || !QoS.HasBackup)
                     QoS = saved;
                 SaveState(path);
@@ -231,7 +248,7 @@ public sealed class OmegaState
         lock (SaveGate)
         {
             using var lease = LockState(path, protectedLocation);
-            var latest = Load(path);
+            var latest = ReadState(path, out _);
             if (latest.QoS.BackupUnreadable)
                 throw new IOException("No se pudo leer el respaldo de QoS.");
             latest.QoS = snapshot;
