@@ -91,6 +91,28 @@ public class QosTests
     }
 
     [Fact]
+    public void MalformedStateDoesNotReportSuccessfulRevertOrAllowApply()
+    {
+        var directory = Directory.CreateTempSubdirectory("omegasolver-qos-");
+        try
+        {
+            string path = Path.Combine(directory.FullName, "reversible-state.json");
+            File.WriteAllText(path, "{");
+            var saved = OmegaState.Load(path).QoS;
+            var registry = new SimulatedRegistry { Value = 0 };
+            int saves = 0;
+            var operation = new QosOperation(registry, _ => saves++, _ => { });
+
+            Assert.Equal(QosStatus.Partial, operation.Restore(saved).Status);
+            registry.Value = 20;
+            Assert.Equal(QosStatus.Failed, operation.Apply(saved).Status);
+            Assert.Equal(0, registry.Writes);
+            Assert.Equal(0, saves);
+        }
+        finally { directory.Delete(recursive: true); }
+    }
+
+    [Fact]
     public void InterruptedSharedSavePreservesQosBackupForRestart()
     {
         var directory = Directory.CreateTempSubdirectory("omegasolver-qos-");

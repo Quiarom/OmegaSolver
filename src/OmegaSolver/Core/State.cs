@@ -20,6 +20,7 @@ public sealed class FastStartupState
 
 public sealed class QosState
 {
+    internal bool BackupUnreadable { get; init; }
     public string RegistryPath { get; set; } = @"HKLM:\SOFTWARE\Policies\Microsoft\Windows\Psched";
     public bool? OriginalValueCaptured { get; set; }
     public bool OriginalValueExists { get; set; }
@@ -54,29 +55,30 @@ public sealed class OmegaState
 
     public static string PathFile => AppPaths.ReversibleStatePath;
 
-    public static OmegaState Load()
+    public static OmegaState Load() => Load(PathFile);
+
+    internal static OmegaState Load(string path)
     {
         try
         {
-            if (File.Exists(PathFile))
+            var loaded = JsonSerializer.Deserialize<OmegaState>(File.ReadAllText(path), Options);
+            if (loaded is not null && loaded.Version == 1 && loaded.QoS is not null)
             {
-                var loaded = JsonSerializer.Deserialize<OmegaState>(File.ReadAllText(PathFile), Options);
-                if (loaded is not null && loaded.Version == 1)
+                loaded.Services ??= new(StringComparer.OrdinalIgnoreCase);
+                foreach (string name in ServiceNames)
                 {
-                    loaded.Services ??= new(StringComparer.OrdinalIgnoreCase);
-                    foreach (string name in ServiceNames)
-                    {
-                        if (!loaded.Services.ContainsKey(name)) loaded.Services[name] = null;
-                    }
-                    return loaded;
+                    if (!loaded.Services.ContainsKey(name)) loaded.Services[name] = null;
                 }
+                return loaded;
             }
         }
+        catch (FileNotFoundException) { return new OmegaState(); }
+        catch (DirectoryNotFoundException) { return new OmegaState(); }
         catch (Exception ex)
         {
             Log.Write("No se pudo leer reversible-state.json: " + ex.Message);
         }
-        return new OmegaState();
+        return new OmegaState { QoS = new QosState { BackupUnreadable = true } };
     }
 
     public void Save()

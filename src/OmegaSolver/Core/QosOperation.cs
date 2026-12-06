@@ -21,6 +21,7 @@ internal sealed class QosOperation(IQosRegistry registry, Action<QosState> persi
 {
     internal QosResult Apply(QosState saved)
     {
+        if (saved.BackupUnreadable) return new(QosStatus.Failed, "Qos_StateUnreadable");
         int? before;
         try { before = registry.Read(); }
         catch (Exception ex) when (IsAccessError(ex))
@@ -59,6 +60,7 @@ internal sealed class QosOperation(IQosRegistry registry, Action<QosState> persi
 
     internal QosResult Restore(QosState saved)
     {
+        if (saved.BackupUnreadable) return new(QosStatus.Partial, "Qos_StateUnreadable");
         if (saved.OriginalValueCaptured == false) return new(QosStatus.Done);
 
         int? current;
