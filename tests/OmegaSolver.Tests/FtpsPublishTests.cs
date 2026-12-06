@@ -68,6 +68,18 @@ public class FtpsPublishTests
     }
 
     [Fact]
+    public void ExistingDirectoryIsNotMovedAsideToPublishFile()
+    {
+        using var server = new ScriptedServer();
+        server.Directories.Add("/report.pdf");
+        using var client = server.Connect();
+        WithFile(path => Assert.Throws<IOException>(() => FtpsTransfer.UploadFile(client, "/report.pdf", path)));
+        Assert.Contains("/report.pdf", server.Directories);
+        Assert.Empty(server.Files);
+        Assert.DoesNotContain("RNFR /report.pdf", server.Commands);
+    }
+
+    [Fact]
     public void DestinationPermissionDenialDoesNotTriggerDirectUpload()
     {
         using var server = new ScriptedServer(destinationDenied: true);
@@ -184,6 +196,7 @@ public class FtpsPublishTests
         private readonly string? _existingDestinationReply;
         public System.Collections.Concurrent.ConcurrentDictionary<string, byte[]> Files { get; } = new();
         public System.Collections.Concurrent.ConcurrentQueue<string> Commands { get; } = new();
+        public HashSet<string> Directories { get; } = new();
 
         public ScriptedServer(bool replacementFails = false, bool uploadOnly = false, bool destinationDenied = false,
             string? sourceRefusal = null, string? destinationRefusal = null, string? existingDestinationReply = null)
@@ -266,13 +279,18 @@ public class FtpsPublishTests
                         case "RNTO":
                             if (_destinationRefusal != null) reply = _destinationRefusal;
                             else if (_destinationDenied) reply = "550 Permission denied.";
-                            else if (Files.ContainsKey(path)) reply = _existingDestinationReply ?? "550 File exists.";
+                            else if (Files.ContainsKey(path) || Directories.Contains(path))
+                                reply = _existingDestinationReply ?? "550 File exists.";
                             else if (_replacementFails && path == "/report.pdf" && source!.EndsWith(".part", StringComparison.Ordinal))
                                 reply = "550 Test refused publication.";
                             else
                             {
-                                Files.TryRemove(source!, out var bytes);
-                                Files[path] = bytes!;
+                                if (Directories.Remove(source!)) Directories.Add(path);
+                                else
+                                {
+                                    Files.TryRemove(source!, out var bytes);
+                                    Files[path] = bytes!;
+                                }
                                 reply = "250 Rename successful.";
                             }
                             source = null;

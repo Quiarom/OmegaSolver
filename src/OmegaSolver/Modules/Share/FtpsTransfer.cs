@@ -45,6 +45,7 @@ internal static class FtpsTransfer
                 }
                 if (IsRenameOverRefusal(destination))
                 {
+                    VerifyReplacementTargetIsFile(client, remotePath);
                     deleteStagedOnFailure = false;
                     ReplaceWithBackup(client, stagedPath, remotePath);
                     return;
@@ -81,6 +82,15 @@ internal static class FtpsTransfer
         long remoteLength = client.GetFileSize(path);
         if (remoteLength >= 0 && remoteLength != sourceLength)
             throw new IOException("No se pudo verificar que el archivo remoto esté completo.");
+    }
+
+    private static void VerifyReplacementTargetIsFile(FtpClient client, string remotePath)
+    {
+        bool isFile = client.HasFeature(FtpCapability.MLST)
+            ? client.GetObjectInfo(remotePath)?.Type == FtpObjectType.File
+            : client.GetFileSize(remotePath) >= 0;
+        if (!isFile)
+            throw new IOException($"No se pudo confirmar que el destino FTPS {remotePath} sea un archivo.");
     }
 
     private static void ReplaceWithBackup(FtpClient client, string stagedPath, string remotePath)
