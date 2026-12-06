@@ -135,9 +135,14 @@ public class CleanupPreviewTests
     public async Task OneClickApplyReportPersistsOnlySuccessfulDeletions()
     {
         using var fixture = new Fixture();
-        string removed = fixture.Write(@"cache\removed.bin");
-        string changed = fixture.Write(@"other\changed.bin");
-        var plan = CleanupEngine.AnalyzeLocal([fixture.Target], CancellationToken.None);
+        string removed = fixture.Write(@"custom\private\removed.bin");
+        string changed = fixture.Write(@"custom\other\changed.bin");
+        string custom = Path.Combine(fixture.Root, "custom");
+        string extra = Path.Combine(fixture.Root, "additional-browser-profile");
+        fixture.Write(@"additional-browser-profile\cache.bin");
+        var plan = CleanupEngine.AnalyzeLocal(
+            [new CleanupTarget(custom, custom, false) { IsCustom = true }, new CleanupTarget(extra, extra, false)],
+            CancellationToken.None);
         File.AppendAllText(changed, "changed");
 
         var result = await CleanupOps.ApplyOneClickPreviewAsync(plan,
@@ -146,9 +151,13 @@ public class CleanupPreviewTests
             Path.Combine(fixture.Root, "reports"));
         using var json = System.Text.Json.JsonDocument.Parse(File.ReadAllText(report));
 
-        Assert.Equal(1, json.RootElement.GetProperty("TotalFiles").GetInt32());
-        var row = Assert.Single(json.RootElement.GetProperty("Items").EnumerateArray());
-        Assert.Equal(Path.GetDirectoryName(removed), row.GetProperty("Path").GetString());
+        Assert.Equal(2, json.RootElement.GetProperty("TotalFiles").GetInt32());
+        var paths = json.RootElement.GetProperty("Items").EnumerateArray()
+            .Select(row => row.GetProperty("Path").GetString()).ToArray();
+        Assert.Contains(custom, paths);
+        Assert.DoesNotContain(Path.GetDirectoryName(removed), paths);
+        Assert.DoesNotContain(extra, paths);
+        Assert.False(File.Exists(removed));
         Assert.True(File.Exists(changed));
     }
 

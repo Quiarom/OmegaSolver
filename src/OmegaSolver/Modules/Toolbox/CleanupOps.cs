@@ -401,7 +401,17 @@ public static class CleanupOps
         });
         var files = new CleanupApplyResult(standard.Locations.Concat(custom.Locations).ToArray(),
             standard.Skipped.Concat(custom.Skipped).ToArray());
-        var report = files.Locations.GroupBy(item => item.Directory, StringComparer.OrdinalIgnoreCase)
+        var legacyRoots = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
+        {
+            Path.TrimEndingDirectorySeparator(Path.GetTempPath()),
+            Path.Combine(WinDir, "Temp"),
+            Path.Combine(LocalAppData, @"Microsoft\Edge\User Data\Default\Cache"),
+            Path.Combine(LocalAppData, @"Google\Chrome\User Data\Default\Cache")
+        };
+        var report = files.Locations.GroupBy(item =>
+            item.Target.IsCustom || legacyRoots.Contains(Path.TrimEndingDirectorySeparator(item.Target.Path))
+                ? Path.TrimEndingDirectorySeparator(item.Target.Path)
+                : Loc.Get("CleanupPreview_AdditionalCaches"), StringComparer.OrdinalIgnoreCase)
             .Select(group => new CleanItem(group.Key, group.Sum(item => item.Count),
                 Math.Round(group.Sum(item => item.Bytes) / 1048576d, 2))).ToList();
         if (prefetch is not null) report.Add(prefetch);

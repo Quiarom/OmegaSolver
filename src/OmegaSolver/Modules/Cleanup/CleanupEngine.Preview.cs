@@ -8,7 +8,7 @@ internal sealed record CleanupCandidate(CleanupTarget Target, string Path, Clean
     CleanupPreviewAccess.DirectoryIdentity DirectoryIdentity);
 internal sealed record CleanupExclusion(string Path, string Reason);
 internal sealed record CleanupPlan(IReadOnlyList<CleanupCandidate> Files, IReadOnlyList<CleanupExclusion> Exclusions);
-internal sealed record CleanupDeletion(string Directory, int Count, long Bytes);
+internal sealed record CleanupDeletion(CleanupTarget Target, int Count, long Bytes);
 internal sealed record CleanupApplyResult(IReadOnlyList<CleanupDeletion> Locations, IReadOnlyList<CleanupExclusion> Skipped)
 {
     internal int Deleted => Locations.Sum(location => location.Count);
@@ -164,7 +164,7 @@ public static partial class CleanupEngine
                 }
                 else skipped.Add(new(candidate.Path, "CleanupPreview_OmitDelete"));
             }
-            if (deleted > 0) locations.Add(new(directory, deleted, bytes));
+            if (deleted > 0) locations.Add(new(target, deleted, bytes));
         }
         return new CleanupApplyResult(locations.AsReadOnly(), skipped.AsReadOnly());
     });
