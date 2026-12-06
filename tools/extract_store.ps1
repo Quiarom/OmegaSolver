@@ -1,6 +1,6 @@
 $ErrorActionPreference = 'Stop'
 $src = 'C:\Users\ARMON\Desktop\OMEGASOLVER MODULAR'
-$dst = 'C:\Users\ARMON\Desktop\proyecto\OmegaSolverV5\Resources'
+$dst = Join-Path $PSScriptRoot '..\src\OmegaSolver\Resources'
 $utf8 = New-Object System.Text.UTF8Encoding($false)
 
 function Eval-DataBlock([string]$file, [string]$outJson, [string]$varName) {
