@@ -15,7 +15,7 @@ public sealed class CleanupReport
     public List<string> Errors { get; } = new();
 }
 
-public static class CleanupEngine
+public static partial class CleanupEngine
 {
     private static readonly HashSet<string> PortableFiles = new(StringComparer.OrdinalIgnoreCase)
     {

@@ -1,0 +1,116 @@
+using OmegaSolver.Modules.Cleanup;
+using Xunit;
+
+namespace OmegaSolver.Tests;
+
+public class CleanupPreviewTests
+{
+    [Fact]
+    public void AnalyzeLeavesTreeUnchangedAndReportsProtectedAndRemotePaths()
+    {
+        using var fixture = new Fixture();
+        string path = fixture.Write("temp.bin");
+        File.SetAttributes(path, FileAttributes.ReadOnly);
+        string protectedPath = fixture.Write(@".net\keep.bin");
+        var before = Directory.GetFileSystemEntries(fixture.Root, "*", SearchOption.AllDirectories).Order().ToArray();
+        DateTime written = File.GetLastWriteTimeUtc(path);
+        const string remote = @"\\example.invalid\share\cache";
+        const string device = @"\\?\UNC\example.invalid\share\cache";
+        try
+        {
+            var plan = CleanupEngine.AnalyzeLocal([fixture.Target, new(remote, "", false), new(device, "", false)],
+                CancellationToken.None);
+            var candidate = Assert.Single(plan.Files);
+            Assert.Equal(path, candidate.Path);
+            Assert.Equal(4, candidate.Identity.Length);
+            Assert.Contains(plan.Exclusions, x => x.Path == Path.GetDirectoryName(protectedPath) &&
+                x.Reason == "CleanupPreview_OmitProtected");
+            Assert.Contains(plan.Exclusions, x => x.Path == remote && x.Reason == "CleanupPreview_OmitNotLocal");
+            Assert.Contains(plan.Exclusions, x => x.Path == device && x.Reason == "CleanupPreview_OmitNotLocal");
+            Assert.Equal(before, Directory.GetFileSystemEntries(fixture.Root, "*", SearchOption.AllDirectories).Order());
+            Assert.Equal("data", File.ReadAllText(path));
+            Assert.Equal("data", File.ReadAllText(protectedPath));
+            Assert.Equal(written, File.GetLastWriteTimeUtc(path));
+            Assert.Equal(FileAttributes.ReadOnly, File.GetAttributes(path) & FileAttributes.ReadOnly);
+        }
+        finally { File.SetAttributes(path, FileAttributes.Normal); }
+    }
+
+    [Fact]
+    public async Task ApplyDeletesOnlyUnchangedCandidatesAndReportsChanges()
+    {
+        using var fixture = new Fixture();
+        string unchanged = fixture.Write("unchanged.bin");
+        File.SetAttributes(unchanged, FileAttributes.ReadOnly);
+        string replaced = fixture.Write("replaced.bin");
+        DateTime created = File.GetCreationTimeUtc(replaced);
+        DateTime written = File.GetLastWriteTimeUtc(replaced);
+        string moved = Path.Combine(fixture.Root, "original-moved.bin");
+        string missing = fixture.Write("missing.bin");
+        string modified = fixture.Write("modified.bin");
+        var plan = CleanupEngine.AnalyzeLocal([fixture.Target], CancellationToken.None);
+        Assert.Equal(4, plan.Files.Count);
+        File.Move(replaced, moved);
+        fixture.Write("replaced.bin");
+        File.SetCreationTimeUtc(replaced, created);
+        File.SetLastWriteTimeUtc(replaced, written);
+        File.Delete(missing);
+        File.WriteAllText(modified, "edited");
+        string newFile = fixture.Write("new.bin");
+
+        var result = await CleanupEngine.ApplyPreviewAsync(plan);
+
+        Assert.False(File.Exists(unchanged));
+        Assert.Equal(1, result.Deleted);
+        Assert.Equal(3, result.Skipped.Count);
+        Assert.Contains(result.Skipped, x => x.Path == missing && x.Reason == "CleanupPreview_OmitMissing");
+        foreach (string changed in new[] { replaced, modified })
+            Assert.Contains(result.Skipped, x => x.Path == changed && x.Reason == "CleanupPreview_OmitChanged");
+        Assert.Equal("data", File.ReadAllText(newFile));
+        Assert.Equal("data", File.ReadAllText(replaced));
+        Assert.Equal("data", File.ReadAllText(moved));
+    }
+
+    [Fact]
+    public async Task ApplyDoesNotTraverseAReplacementDirectoryLink()
+    {
+        using var fixture = new Fixture();
+        string candidate = fixture.Write(@"cache\file.bin");
+        string outside = fixture.Write(@"outside\file.bin");
+        string cache = Path.GetDirectoryName(candidate)!;
+        var plan = CleanupEngine.AnalyzeLocal([new CleanupTarget(cache, "", false)], CancellationToken.None);
+        Assert.Single(plan.Files);
+        Directory.Move(cache, cache + "-original");
+        Directory.CreateSymbolicLink(cache, Path.GetDirectoryName(outside)!);
+
+        var result = await CleanupEngine.ApplyPreviewAsync(plan);
+
+        Assert.Equal(0, result.Deleted);
+        Assert.Equal(new CleanupExclusion(candidate, "CleanupPreview_OmitLink"), Assert.Single(result.Skipped));
+        Assert.Equal("data", File.ReadAllText(outside));
+    }
+
+    private sealed class Fixture : IDisposable
+    {
+        public string Root { get; } = Directory.CreateTempSubdirectory("cleanup-preview-").FullName;
+        public CleanupTarget Target => new(Root, Root, false);
+
+        public string Write(string relativePath)
+        {
+            string path = Path.Combine(Root, relativePath);
+            Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+            File.WriteAllText(path, "data");
+            return path;
+        }
+
+        public void Dispose()
+        {
+            foreach (string path in Directory.EnumerateFiles(Root, "*", new EnumerationOptions
+            {
+                RecurseSubdirectories = true,
+                AttributesToSkip = FileAttributes.ReparsePoint
+            })) File.SetAttributes(path, FileAttributes.Normal);
+            Directory.Delete(Root, recursive: true);
+        }
+    }
+}

@@ -763,7 +763,7 @@
                                                 VerticalAlignment="Center" Visibility="Collapsed">
                                         <TextBlock x:Name="lblQuickHeading" Text="ACCION RÁPIDA" FontSize="9.5" FontWeight="SemiBold"
                                                    Foreground="{DynamicResource ThemeLabelText}" Margin="0,0,0,4"/>
-                                        <Button x:Name="btnQuickClean" Content="Limpieza en 1-clic" Style="{StaticResource CleanButton}"
+                                        <Button x:Name="btnQuickClean" Content="Limpieza local con vista previa" Style="{StaticResource CleanButton}"
                                                 Height="32" MinHeight="32" Margin="0,0,0,5" HorizontalContentAlignment="Center"/>
                                         <Button x:Name="btnQuickRepair" Content="Reparar todo" Style="{StaticResource PrimaryButton}"
                                                 Height="32" MinHeight="32" Margin="0,0,0,5" HorizontalContentAlignment="Center"/>
@@ -820,7 +820,7 @@
                                             <Button x:Name="btnFlushDnsBasic" Content="Arreglar internet"/>
                                             <Button x:Name="btnResetNetBasic" Content="Reiniciar la red"/>
                                             <Button x:Name="btnQoSBasic" Content="Acelerar red"/>
-                                            <Button x:Name="btnFullCleanBasic" Content="Limpieza en 1-clic" Style="{StaticResource CleanAction}"/>
+                                            <Button x:Name="btnFullCleanBasic" Content="Limpieza local con vista previa" Style="{StaticResource CleanAction}"/>
                                             <Border Style="{StaticResource Divider}"/>
                                             <TextBlock x:Name="lblTipHeading" Text="Consejo" FontSize="10" FontWeight="SemiBold"
                                                        Foreground="{DynamicResource ThemeLabelText}" Margin="0,0,0,3"/>
@@ -891,7 +891,7 @@
                                             <Button x:Name="btnDeleteLockedFileAdv" Content="Gestor de archivos bloqueados"/>
                                             <Button x:Name="btnCleanupDriversAdv" Content="Limpiar controladores obsoletos"/>
                                             <Button x:Name="btnFullRepairAdv" Content="Reparación en 1-clic" Style="{StaticResource PrimaryAction}"/>
-                                            <Button x:Name="btnFullCleanAdv" Content="Limpieza en 1-clic" Style="{StaticResource CleanAction}"/>
+                                            <Button x:Name="btnFullCleanAdv" Content="Limpieza local con vista previa" Style="{StaticResource CleanAction}"/>
                                         </StackPanel>
                                     </Border>
 
@@ -951,7 +951,7 @@
                             <TextBlock x:Name="lblFooterNotice" Grid.Column="1" VerticalAlignment="Center"
                                        Foreground="{DynamicResource ThemeMutedText}" TextWrapping="Wrap"
                                        FontSize="10.5" MaxWidth="420" TextAlignment="Right"
-                                       Text="Los cambios reversibles se guardan localmente en el equipo."/>
+                                       Text="Los cambios reversibles se guardan en este equipo. Revertir no recupera los archivos borrados por la limpieza."/>
                         </Grid>
                     </Border>
                 </Grid>
