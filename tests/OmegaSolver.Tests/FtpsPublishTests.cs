@@ -55,6 +55,19 @@ public class FtpsPublishTests
     }
 
     [Fact]
+    public void IisExistingDestinationResponseAllowsSafeReplacement()
+    {
+        using var server = new ScriptedServer(existingDestinationReply: "550 Cannot create a file when that file already exists.");
+        using var client = server.Connect();
+        WithFile(path => FtpsTransfer.UploadFile(client, "/report.pdf", path));
+        Assert.Equal("replacement", Encoding.UTF8.GetString(server.Files["/report.pdf"]));
+        Assert.Single(server.Files);
+        Assert.Contains("RNFR /report.pdf", server.Commands);
+        Assert.DoesNotContain("DELE /report.pdf", server.Commands);
+        Assert.DoesNotContain("STOR /report.pdf", server.Commands);
+    }
+
+    [Fact]
     public void DestinationPermissionDenialDoesNotTriggerDirectUpload()
     {
         using var server = new ScriptedServer(destinationDenied: true);
@@ -153,18 +166,20 @@ public class FtpsPublishTests
         private readonly bool _destinationDenied;
         private readonly string? _sourceRefusal;
         private readonly string? _destinationRefusal;
+        private readonly string? _existingDestinationReply;
         public System.Collections.Concurrent.ConcurrentDictionary<string, byte[]> Files { get; } = new();
         public System.Collections.Concurrent.ConcurrentQueue<string> Commands { get; } = new();
 
         public ScriptedServer(bool replacementFails = false, bool uploadOnly = false, bool destinationDenied = false,
-            string? sourceRefusal = null, string? destinationRefusal = null)
+            string? sourceRefusal = null, string? destinationRefusal = null, string? existingDestinationReply = null)
         {
             _replacementFails = replacementFails;
             _uploadOnly = uploadOnly;
             _destinationDenied = destinationDenied;
             _sourceRefusal = sourceRefusal;
             _destinationRefusal = destinationRefusal;
-            if (replacementFails || destinationDenied || destinationRefusal != null)
+            _existingDestinationReply = existingDestinationReply;
+            if (replacementFails || destinationDenied || destinationRefusal != null || existingDestinationReply != null)
                 Files["/report.pdf"] = Encoding.UTF8.GetBytes("original");
             _listener.Start();
             _worker = Task.Run(Serve);
@@ -236,7 +251,7 @@ public class FtpsPublishTests
                         case "RNTO":
                             if (_destinationRefusal != null) reply = _destinationRefusal;
                             else if (_destinationDenied) reply = "550 Permission denied.";
-                            else if (Files.ContainsKey(path)) reply = "550 File exists.";
+                            else if (Files.ContainsKey(path)) reply = _existingDestinationReply ?? "550 File exists.";
                             else if (_replacementFails && path == "/report.pdf" && source!.EndsWith(".part", StringComparison.Ordinal))
                                 reply = "550 Test refused publication.";
                             else

@@ -138,10 +138,12 @@ internal static class FtpsTransfer
     }
 
     private static bool IsRenameOverRefusal(FtpReply reply) =>
-        reply.Code is "550" or "553" &&
-        Regex.IsMatch(reply.Message?.Trim() ?? "",
-            @"^(?:the )?(?:file|destination(?: file)?|target(?: file)?) (?:already )?exists[.!]?$",
-            RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+        (reply.Code == "550" && string.Equals(reply.Message?.Trim(),
+            "Cannot create a file when that file already exists.", StringComparison.OrdinalIgnoreCase)) ||
+        (reply.Code is "550" or "553" &&
+         Regex.IsMatch(reply.Message?.Trim() ?? "",
+             @"^(?:the )?(?:file|destination(?: file)?|target(?: file)?) (?:already )?exists[.!]?$",
+             RegexOptions.IgnoreCase | RegexOptions.CultureInvariant));
 
     internal static string EnsureDestination(FtpClient client, IEnumerable<string> segments, HashSet<string> known)
     {
