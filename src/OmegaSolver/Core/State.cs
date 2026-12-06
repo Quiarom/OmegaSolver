@@ -89,8 +89,11 @@ public sealed class OmegaState
 
     public static OmegaState Load() => Load(PathFile);
 
-    internal static OmegaState Load(string path)
+    internal static OmegaState Load(string path) => Load(path, out _);
+
+    private static OmegaState Load(string path, out bool missing)
     {
+        missing = false;
         try
         {
             var loaded = JsonSerializer.Deserialize<OmegaState>(File.ReadAllText(path), Options);
@@ -104,8 +107,11 @@ public sealed class OmegaState
                 return loaded;
             }
         }
-        catch (FileNotFoundException) { return new OmegaState(); }
-        catch (DirectoryNotFoundException) { return new OmegaState(); }
+        catch (Exception ex) when (ex is FileNotFoundException or DirectoryNotFoundException)
+        {
+            missing = true;
+            return new OmegaState();
+        }
         catch (Exception ex)
         {
             Log.Write("No se pudo leer reversible-state.json: " + ex.Message);
@@ -121,8 +127,8 @@ public sealed class OmegaState
         {
             lock (SaveGate)
             {
-                var saved = Load(path).QoS;
-                if (!saved.BackupUnreadable || !QoS.HasBackup)
+                var saved = Load(path, out bool missing).QoS;
+                if ((!missing && !saved.BackupUnreadable) || !QoS.HasBackup)
                     QoS = saved;
                 SaveState(path);
             }

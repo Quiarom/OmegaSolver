@@ -7,6 +7,32 @@ namespace OmegaSolver.Tests;
 
 public class QosTests
 {
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void GeneralSaveKeepsBackupOnlyWhenDiskStateIsMissing(bool missing)
+    {
+        using var fixture = new StateFixture();
+        var original = new OmegaState();
+        original.SaveQosState(new QosState
+        {
+            OriginalValueCaptured = true, OriginalValueExists = true, OriginalValue = 20
+        }, fixture.Path);
+        var state = OmegaState.Load(fixture.Path);
+        if (missing)
+            File.Delete(fixture.Path);
+        else
+            original.SaveQosState(new QosState { OriginalValueCaptured = false }, fixture.Path);
+
+        state.PowerPlan.OriginalSchemeGuid = "power-backup";
+        state.Save(fixture.Path);
+
+        var persisted = OmegaState.Load(fixture.Path);
+        Assert.Equal("power-backup", persisted.PowerPlan.OriginalSchemeGuid);
+        Assert.Equal(missing, persisted.QoS.HasBackup);
+        Assert.Equal(missing ? 20 : (int?)null, persisted.QoS.OriginalValue);
+    }
+
     [Fact]
     public void UnreadableDiskStateDoesNotEraseLoadedLegacyDword()
     {
