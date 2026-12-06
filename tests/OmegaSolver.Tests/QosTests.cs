@@ -1,3 +1,4 @@
+using System.Text.Json;
 using Microsoft.Win32;
 using OmegaSolver.Core;
 using Xunit;
@@ -87,6 +88,39 @@ public class QosTests
         Assert.Equal(new QosResult(QosStatus.Partial, "Qos_ClearFailed"), qos.Restore(saved));
         Assert.Equal(20, registry.Value);
         Assert.Equal(20, saved.OriginalValue);
+    }
+
+    [Fact]
+    public void InterruptedSharedSavePreservesQosBackupForRestart()
+    {
+        var directory = Directory.CreateTempSubdirectory("omegasolver-qos-");
+        try
+        {
+            string path = Path.Combine(directory.FullName, "reversible-state.json");
+            var state = new OmegaState
+            {
+                QoS = new QosState { OriginalValueCaptured = true, OriginalValueExists = true, OriginalValue = 20 }
+            };
+            state.SaveState(path);
+            string original = File.ReadAllText(path);
+            state.PowerPlan.OriginalSchemeGuid = Guid.NewGuid().ToString();
+
+            Assert.Throws<IOException>(() => state.SaveState(path, (file, payload) =>
+            {
+                File.WriteAllText(file, payload[..10]);
+                throw new IOException("Simulated interruption while writing.");
+            }));
+
+            string persisted = File.ReadAllText(path);
+            Assert.Equal(original, persisted);
+            var reloaded = JsonSerializer.Deserialize<OmegaState>(persisted)!;
+            var registry = new SimulatedRegistry { Value = 0 };
+            var operation = new QosOperation(registry, _ => { }, _ => { });
+            Assert.Equal(QosStatus.Done, operation.Restore(reloaded.QoS).Status);
+            Assert.Equal(20, registry.Value);
+            Assert.Single(directory.GetFiles());
+        }
+        finally { directory.Delete(recursive: true); }
     }
 
     [Fact]

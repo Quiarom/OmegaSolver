@@ -83,16 +83,38 @@ public sealed class OmegaState
     {
         try
         {
-            lock (SaveGate)
-            {
-                Directory.CreateDirectory(AppPaths.StateDir);
-                SavedAt = DateTime.Now.ToString("o", CultureInfo.InvariantCulture);
-                File.WriteAllText(PathFile, JsonSerializer.Serialize(this, Options), new UTF8Encoding(true));
-            }
+            SaveState(PathFile);
         }
         catch (Exception ex)
         {
             Log.Write("[WARN] Error guardando estado reversible: " + ex.Message);
+        }
+    }
+
+    internal void SaveState(string path, Action<string, string>? write = null)
+    {
+        lock (SaveGate)
+        {
+            Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+            string pending = path + "." + Guid.NewGuid().ToString("N") + ".tmp";
+            string? previousSavedAt = SavedAt;
+            try
+            {
+                SavedAt = DateTime.Now.ToString("o", CultureInfo.InvariantCulture);
+                write ??= (file, contents) => File.WriteAllText(file, contents, new UTF8Encoding(true));
+                write(pending, JsonSerializer.Serialize(this, Options));
+                File.Move(pending, path, overwrite: true);
+            }
+            catch
+            {
+                SavedAt = previousSavedAt;
+                try { File.Delete(pending); }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+                {
+                    Log.Write("[WARN] " + ex.Message);
+                }
+                throw;
+            }
         }
     }
 
@@ -146,26 +168,15 @@ public sealed class OmegaState
     {
         lock (SaveGate)
         {
-            Directory.CreateDirectory(AppPaths.StateDir);
-            string pending = PathFile + "." + Guid.NewGuid().ToString("N") + ".tmp";
             var previous = QoS;
-            string? previousSavedAt = SavedAt;
             try
             {
                 QoS = snapshot;
-                SavedAt = DateTime.Now.ToString("o", CultureInfo.InvariantCulture);
-                File.WriteAllText(pending, JsonSerializer.Serialize(this, Options), new UTF8Encoding(true));
-                File.Move(pending, PathFile, overwrite: true);
+                SaveState(PathFile);
             }
             catch
             {
                 QoS = previous;
-                SavedAt = previousSavedAt;
-                try { File.Delete(pending); }
-                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
-                {
-                    Log.Write("[QoS] " + ex.Message);
-                }
                 throw;
             }
         }
