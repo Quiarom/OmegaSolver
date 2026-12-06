@@ -8,6 +8,37 @@ namespace OmegaSolver.Tests;
 public class QosTests
 {
     [Fact]
+    public void UnreadableDiskStateDoesNotEraseLoadedLegacyDword()
+    {
+        using var fixture = new StateFixture();
+        File.WriteAllText(fixture.Path, """{"Version":1,"QoS":{"OriginalValueExists":true,"OriginalValue":20}}""");
+        var state = OmegaState.Load(fixture.Path);
+        File.WriteAllText(fixture.Path, "{");
+
+        state.Save(fixture.Path);
+
+        var registry = new SimulatedRegistry { Value = 0 };
+        var operation = new QosOperation(registry, next => state.SaveQosState(next, fixture.Path), _ => { });
+        Assert.Equal(QosStatus.Done, operation.Restore(OmegaState.Load(fixture.Path).QoS).Status);
+        Assert.Equal(20, registry.Value);
+    }
+
+    [Theory]
+    [InlineData(null)]
+    [InlineData("{\"Version\":1}")]
+    public void MissingRecoveryStateWarnsWithoutChangingLiveZero(string? json)
+    {
+        using var fixture = new StateFixture();
+        if (json is not null) File.WriteAllText(fixture.Path, json);
+        var registry = new SimulatedRegistry { Value = 0 };
+        var operation = new QosOperation(registry, _ => throw new InvalidOperationException(), _ => { });
+
+        Assert.Equal(new QosResult(QosStatus.Partial, "Qos_NoBackup"),
+            operation.Restore(OmegaState.Load(fixture.Path).QoS));
+        Assert.Equal(0, registry.Writes);
+    }
+
+    [Fact]
     public void UnreadablePreviousValueDoesNotSaveOrWrite()
     {
         var registry = new SimulatedRegistry { ReadError = new UnauthorizedAccessException() };

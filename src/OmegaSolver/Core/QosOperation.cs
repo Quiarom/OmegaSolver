@@ -44,7 +44,7 @@ internal sealed class QosOperation(IQosRegistry registry, Action<QosState> persi
         }
 
         if (before == 0) return new(QosStatus.Done, "Qos_AlreadyApplied");
-        if (!HasBackup(saved))
+        if (!saved.HasBackup)
         {
             try
             {
@@ -83,7 +83,7 @@ internal sealed class QosOperation(IQosRegistry registry, Action<QosState> persi
             log(ex);
             return new(QosStatus.Partial, "Qos_RestoreFailed");
         }
-        if (!HasBackup(saved))
+        if (!saved.HasBackup)
             return current == 0 || saved.OriginalValueCaptured == true
                 ? new(QosStatus.Partial, "Qos_NoBackup") : new(QosStatus.Done);
 
@@ -114,13 +114,6 @@ internal sealed class QosOperation(IQosRegistry registry, Action<QosState> persi
 
         return new(QosStatus.Done, saved.OriginalValueExists ? "Revert_QoSRestored" : "Revert_QoSRemoved");
     }
-
-    private static bool HasBackup(QosState saved) => saved.OriginalValueCaptured switch
-    {
-        true => saved.OriginalValueExists == saved.OriginalValue.HasValue,
-        null => saved.OriginalValueExists && saved.OriginalValue.HasValue,
-        false => false
-    };
 
     private static bool IsAccessError(Exception ex) =>
         ex is IOException or UnauthorizedAccessException or SecurityException or Win32Exception;

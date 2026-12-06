@@ -27,6 +27,13 @@ public sealed class QosState
     public bool? OriginalValueCaptured { get; set; }
     public bool OriginalValueExists { get; set; }
     public int? OriginalValue { get; set; }
+
+    internal bool HasBackup => !BackupUnreadable && (OriginalValueCaptured switch
+    {
+        true => OriginalValueExists == OriginalValue.HasValue,
+        null => OriginalValueExists && OriginalValue.HasValue,
+        false => false
+    });
 }
 
 public sealed class OmegaState
@@ -36,7 +43,7 @@ public sealed class OmegaState
     public PowerPlanState PowerPlan { get; set; } = new();
     public FastStartupState FastStartup { get; set; } = new();
     [JsonConverter(typeof(QosStateConverter))]
-    public QosState QoS { get; set; } = new() { OriginalValueCaptured = false };
+    public QosState QoS { get; set; } = new();
 
     public Dictionary<string, string?> Services { get; set; } = new(StringComparer.OrdinalIgnoreCase)
     {
@@ -115,7 +122,7 @@ public sealed class OmegaState
             lock (SaveGate)
             {
                 var saved = Load(path).QoS;
-                if (!saved.BackupUnreadable || QoS.OriginalValueCaptured != true)
+                if (!saved.BackupUnreadable || !QoS.HasBackup)
                     QoS = saved;
                 SaveState(path);
             }
