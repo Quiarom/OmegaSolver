@@ -1,0 +1,442 @@
+using System.Text.Json;
+using Microsoft.Win32;
+using OmegaSolver.Core;
+using Xunit;
+
+namespace OmegaSolver.Tests;
+
+public class QosTests
+{
+    [Fact]
+    public void FirstReadCanRetryAfterLockTimeoutWithoutLosingBackups()
+    {
+        using var fixture = new StateFixture();
+        var original = new OmegaState();
+        original.PowerPlan.OriginalSchemeGuid = "original-power-plan";
+        original.Services["bits"] = "Running";
+        original.Save(fixture.Path);
+        var cache = new OmegaState.CurrentState(fixture.Path);
+
+        Exception? blocked;
+        using (File.Open(fixture.Path + ".lock", FileMode.Open, FileAccess.ReadWrite, FileShare.None))
+            blocked = Record.Exception(() => { _ = cache.Value; });
+
+        var current = cache.Value;
+        current.Services["wuauserv"] = "Stopped";
+        current.Save(fixture.Path);
+
+        var persisted = OmegaState.Load(fixture.Path);
+        Assert.Equal("original-power-plan", persisted.PowerPlan.OriginalSchemeGuid);
+        Assert.Equal("Running", persisted.Services["bits"]);
+        Assert.Equal("Stopped", persisted.Services["wuauserv"]);
+        Assert.IsType<IOException>(blocked);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void GeneralSaveKeepsBackupOnlyWhenDiskStateIsMissing(bool missing)
+    {
+        using var fixture = new StateFixture();
+        var original = new OmegaState();
+        original.SaveQosState(new QosState
+        {
+            OriginalValueCaptured = true, OriginalValueExists = true, OriginalValue = 20
+        }, fixture.Path);
+        var state = OmegaState.Load(fixture.Path);
+        if (missing)
+            File.Delete(fixture.Path);
+        else
+            original.SaveQosState(new QosState { OriginalValueCaptured = false }, fixture.Path);
+
+        state.PowerPlan.OriginalSchemeGuid = "power-backup";
+        state.Save(fixture.Path);
+
+        var persisted = OmegaState.Load(fixture.Path);
+        Assert.Equal("power-backup", persisted.PowerPlan.OriginalSchemeGuid);
+        Assert.Equal(missing, persisted.QoS.HasBackup);
+        Assert.Equal(missing ? 20 : (int?)null, persisted.QoS.OriginalValue);
+    }
+
+    [Fact]
+    public void UnreadableDiskStateDoesNotEraseLoadedLegacyDword()
+    {
+        using var fixture = new StateFixture();
+        File.WriteAllText(fixture.Path, """{"Version":1,"QoS":{"OriginalValueExists":true,"OriginalValue":20}}""");
+        var state = OmegaState.Load(fixture.Path);
+        File.WriteAllText(fixture.Path, "{");
+
+        state.Save(fixture.Path);
+
+        var registry = new SimulatedRegistry { Value = 0 };
+        var operation = new QosOperation(registry, next => state.SaveQosState(next, fixture.Path), _ => { });
+        Assert.Equal(QosStatus.Done, operation.Restore(OmegaState.Load(fixture.Path).QoS).Status);
+        Assert.Equal(20, registry.Value);
+    }
+
+    [Theory]
+    [InlineData(null)]
+    [InlineData("{\"Version\":1}")]
+    public void MissingRecoveryStateWarnsWithoutChangingLiveZero(string? json)
+    {
+        using var fixture = new StateFixture();
+        if (json is not null) File.WriteAllText(fixture.Path, json);
+        var registry = new SimulatedRegistry { Value = 0 };
+        var operation = new QosOperation(registry, _ => throw new InvalidOperationException(), _ => { });
+
+        Assert.Equal(new QosResult(QosStatus.Partial, "Qos_NoBackup"),
+            operation.Restore(OmegaState.Load(fixture.Path).QoS));
+        Assert.Equal(0, registry.Writes);
+    }
+
+    [Fact]
+    public void ApplyDoesNotOverwriteAmbiguousLegacyRollbackForLiveZero()
+    {
+        using var fixture = new StateFixture();
+        const string legacy = """{"Version":1,"QoS":{"OriginalValueExists":false,"OriginalValue":null}}""";
+        File.WriteAllText(fixture.Path, legacy);
+        var state = OmegaState.Load(fixture.Path);
+        var registry = new SimulatedRegistry { Value = 0 };
+        var operation = new QosOperation(registry, next => state.SaveQosState(next, fixture.Path), _ => { });
+
+        Assert.Equal(new QosResult(QosStatus.Partial, "Qos_NoBackup"), operation.Apply(state.QoS));
+        Assert.Equal(legacy, File.ReadAllText(fixture.Path));
+        Assert.Equal(new QosResult(QosStatus.Partial, "Qos_NoBackup"),
+            operation.Restore(OmegaState.Load(fixture.Path).QoS));
+        Assert.Equal(0, registry.Writes);
+    }
+
+    [Fact]
+    public void ApplyWithPreexistingZeroAndNoPendingRollbackKeepsItForOlderRelease()
+    {
+        var registry = new SimulatedRegistry { Value = 0 };
+        var saved = new QosState { OriginalValueCaptured = false };
+        int saves = 0;
+        var operation = new QosOperation(registry, next => { saved = next; saves++; }, _ => { });
+
+        Assert.Equal(QosStatus.Done, operation.Apply(saved).Status);
+        Assert.False(saved.OriginalValueCaptured);
+        Assert.True(saved.OriginalValueExists);
+        Assert.Equal(0, saved.OriginalValue);
+        Assert.Equal(QosStatus.Done, operation.Apply(saved).Status);
+        Assert.Equal(QosStatus.Done, operation.Restore(saved).Status);
+        Assert.Equal(1, saves);
+        Assert.Equal(0, registry.Writes);
+    }
+
+    [Fact]
+    public void UnreadablePreviousValueDoesNotSaveOrWrite()
+    {
+        var registry = new SimulatedRegistry { ReadError = new UnauthorizedAccessException() };
+        int saves = 0;
+
+        var result = new QosOperation(registry, _ => saves++, _ => { }).Apply(new QosState());
+
+        Assert.Equal(new QosResult(QosStatus.Failed, "Qos_Unreadable"), result);
+        Assert.Equal(0, saves);
+        Assert.Equal(0, registry.Writes);
+    }
+
+    [Fact]
+    public void FailedCaptureDoesNotWriteRegistry()
+    {
+        var registry = new SimulatedRegistry { Value = 20 };
+        var qos = new QosOperation(registry, _ => throw new IOException(), _ => { });
+
+        Assert.Equal(new QosResult(QosStatus.Failed, "Qos_SaveFailed"), qos.Apply(new QosState()));
+        Assert.Equal(0, registry.Writes);
+    }
+
+    [Fact]
+    public void RestoreFailureIsPartialAndLeavesBackupForRetry()
+    {
+        var registry = new SimulatedRegistry { Value = 0, WriteError = new UnauthorizedAccessException() };
+        var saved = new QosState { OriginalValueCaptured = true, OriginalValueExists = true, OriginalValue = 20 };
+        var qos = new QosOperation(registry, next => saved = next, _ => { });
+
+        Assert.Equal(new QosResult(QosStatus.Partial, "Qos_RestoreFailed"), qos.Restore(saved));
+        Assert.Equal(20, saved.OriginalValue);
+        Assert.Equal(0, registry.Value);
+
+        registry.WriteError = null;
+        Assert.Equal(QosStatus.Done, qos.Restore(saved).Status);
+        Assert.Equal(20, registry.Value);
+        Assert.False(saved.OriginalValueCaptured);
+    }
+
+    [Fact]
+    public void ApplyAndRestoreOriginalAbsenceSucceed()
+    {
+        var registry = new SimulatedRegistry();
+        var saved = new QosState();
+        var qos = new QosOperation(registry, next =>
+        {
+            if (next.OriginalValueCaptured == true) Assert.Null(registry.Value);
+            saved = next;
+        }, _ => { });
+
+        Assert.Equal(QosStatus.Done, qos.Apply(saved).Status);
+        Assert.True(saved.OriginalValueCaptured);
+        Assert.False(saved.OriginalValueExists);
+        Assert.Equal(0, registry.Value);
+
+        Assert.Equal(QosStatus.Done, qos.Restore(saved).Status);
+        Assert.Null(registry.Value);
+        Assert.False(saved.OriginalValueCaptured);
+    }
+
+    [Fact]
+    public void AmbiguousLegacyRecordDoesNotDeleteExistingValue()
+    {
+        var registry = new SimulatedRegistry { Value = 0 };
+        var qos = new QosOperation(registry, _ => throw new InvalidOperationException(), _ => { });
+
+        Assert.Equal(new QosResult(QosStatus.Partial, "Qos_NoBackup"), qos.Restore(new QosState()));
+        Assert.Equal(0, registry.Writes);
+    }
+
+    [Fact]
+    public void RestoredValueWithFailedStateSaveIsPartialAndCanRetry()
+    {
+        var registry = new SimulatedRegistry { Value = 0 };
+        var saved = new QosState { OriginalValueExists = true, OriginalValue = 20 };
+        var qos = new QosOperation(registry, _ => throw new IOException(), _ => { });
+
+        Assert.Equal(new QosResult(QosStatus.Partial, "Qos_ClearFailed"), qos.Restore(saved));
+        Assert.Equal(20, registry.Value);
+        Assert.Equal(20, saved.OriginalValue);
+    }
+
+    [Fact]
+    public void MalformedStateDoesNotReportSuccessfulRevertOrAllowApply()
+    {
+        var directory = Directory.CreateTempSubdirectory("omegasolver-qos-");
+        try
+        {
+            string path = Path.Combine(directory.FullName, "reversible-state.json");
+            File.WriteAllText(path, "{");
+            var saved = OmegaState.Load(path).QoS;
+            var registry = new SimulatedRegistry { Value = 0 };
+            int saves = 0;
+            var operation = new QosOperation(registry, _ => saves++, _ => { });
+
+            Assert.Equal(QosStatus.Partial, operation.Restore(saved).Status);
+            registry.Value = 20;
+            Assert.Equal(QosStatus.Failed, operation.Apply(saved).Status);
+            Assert.Equal(0, registry.Writes);
+            Assert.Equal(0, saves);
+        }
+        finally { directory.Delete(recursive: true); }
+    }
+
+    [Fact]
+    public async Task PendingApplyRejectsOverlappingRestoreWithoutClearingItsBackup()
+    {
+        var gate = new QosOperationGate();
+        using var backupSaved = new ManualResetEventSlim();
+        using var finishApply = new ManualResetEventSlim();
+        var registry = new SimulatedRegistry { Value = 20 };
+        var saved = new QosState();
+        var apply = new QosOperation(registry, value =>
+        {
+            saved = value;
+            backupSaved.Set();
+            Assert.True(finishApply.Wait(TimeSpan.FromSeconds(10)));
+        }, _ => { });
+        var revert = new QosOperation(registry, value => saved = value, _ => { });
+        var worker = Task.Run(() => gate.Run(false, () => apply.Apply(saved)));
+        try
+        {
+            Assert.True(backupSaved.Wait(TimeSpan.FromSeconds(10)));
+            Assert.Equal(new QosResult(QosStatus.Partial, "Qos_Busy"),
+                gate.Run(true, () => revert.Restore(saved)));
+        }
+        finally
+        {
+            finishApply.Set();
+            await worker;
+        }
+
+        Assert.Equal(0, registry.Value);
+        Assert.Equal(QosStatus.Done, gate.Run(true, () => revert.Restore(saved)).Status);
+        Assert.Equal(20, registry.Value);
+    }
+
+    [Fact]
+    public void QosGateCannotBeReservedByAnExternalNamedMutex()
+    {
+        using var mutex = new Mutex(true, @"Global\OmegaSolverV5_QosOperation", out bool created);
+        try
+        {
+            Assert.True(created);
+            QosResult result = default;
+            var worker = new Thread(() => result = OmegaState.QosGate.Run(false, () => new(QosStatus.Done)));
+            worker.Start();
+            Assert.True(worker.Join(TimeSpan.FromSeconds(10)));
+            Assert.Equal(QosStatus.Done, result.Status);
+        }
+        finally { if (created) mutex.ReleaseMutex(); }
+    }
+
+    [Fact]
+    public void UnreadableQosDoesNotPreventSavingUnrelatedBackups()
+    {
+        using var fixture = new StateFixture();
+        File.WriteAllText(fixture.Path, "{");
+        var state = OmegaState.Load(fixture.Path);
+        state.PowerPlan.OriginalSchemeGuid = "new-power-backup";
+        state.Services["bits"] = "Running";
+
+        state.Save(fixture.Path);
+
+        var persisted = OmegaState.Load(fixture.Path);
+        Assert.Equal("new-power-backup", persisted.PowerPlan.OriginalSchemeGuid);
+        Assert.Equal("Running", persisted.Services["bits"]);
+        Assert.True(persisted.QoS.BackupUnreadable);
+    }
+
+    [Fact]
+    public void InvalidQosFieldsDoNotDiscardExistingPowerAndServiceBackups()
+    {
+        using var fixture = new StateFixture();
+        File.WriteAllText(fixture.Path, """
+            {"Version":1,"PowerPlan":{"OriginalSchemeGuid":"prior-power-backup"},
+             "Services":{"bits":"Running"},"QoS":{"OriginalValue":"invalid-dword"}}
+            """);
+
+        var state = OmegaState.Load(fixture.Path);
+        state.Services["wuauserv"] = "Running";
+        state.Save(fixture.Path);
+
+        var persisted = OmegaState.Load(fixture.Path);
+        Assert.Equal("prior-power-backup", persisted.PowerPlan.OriginalSchemeGuid);
+        Assert.Equal("Running", persisted.Services["bits"]);
+        Assert.Equal("Running", persisted.Services["wuauserv"]);
+        Assert.True(persisted.QoS.BackupUnreadable);
+    }
+
+    [Fact]
+    public void QosSavePreservesNewerBackupsFromAnotherSnapshot()
+    {
+        using var fixture = new StateFixture();
+        var stale = OmegaState.Load(fixture.Path);
+        var newer = OmegaState.Load(fixture.Path);
+        newer.PowerPlan.OriginalSchemeGuid = "new-power-backup";
+        newer.Services["bits"] = "Running";
+        newer.Save(fixture.Path);
+
+        stale.SaveQosState(new QosState { OriginalValueCaptured = true, OriginalValueExists = true, OriginalValue = 20 },
+            fixture.Path);
+
+        var persisted = OmegaState.Load(fixture.Path);
+        Assert.Equal("new-power-backup", persisted.PowerPlan.OriginalSchemeGuid);
+        Assert.Equal("Running", persisted.Services["bits"]);
+        Assert.Equal(20, persisted.QoS.OriginalValue);
+    }
+
+    private sealed class StateFixture : IDisposable
+    {
+        private readonly DirectoryInfo _directory = Directory.CreateTempSubdirectory("omegasolver-qos-");
+        internal string Path => System.IO.Path.Combine(_directory.FullName, "reversible-state.json");
+        public void Dispose() => _directory.Delete(recursive: true);
+    }
+
+    [Fact]
+    public void CompletedRestoreDoesNotLeaveAStaleDwordForOlderRelease()
+    {
+        using var fixture = new StateFixture();
+        var state = OmegaState.Load(fixture.Path);
+        var registry = new SimulatedRegistry { Value = 20 };
+        var operation = new QosOperation(registry, next => state.SaveQosState(next, fixture.Path), _ => { });
+
+        Assert.Equal(QosStatus.Done, operation.Apply(state.QoS).Status);
+        Assert.Equal(QosStatus.Done, operation.Restore(state.QoS).Status);
+        Assert.Equal(20, registry.Value);
+
+        using var document = JsonDocument.Parse(File.ReadAllText(fixture.Path));
+        var persisted = document.RootElement.GetProperty("QoS");
+        Assert.False(persisted.GetProperty("OriginalValueCaptured").GetBoolean());
+        var value = persisted.GetProperty("OriginalValue");
+        int? legacyRestoreValue = persisted.GetProperty("OriginalValueExists").GetBoolean() &&
+            value.ValueKind != JsonValueKind.Null ? value.GetInt32() : null;
+        Assert.Null(legacyRestoreValue);
+        Assert.False(persisted.GetProperty("OriginalValueExists").GetBoolean());
+        Assert.Equal(JsonValueKind.Null, value.ValueKind);
+    }
+
+    [Fact]
+    public void InterruptedSharedSavePreservesQosBackupForRestart()
+    {
+        var directory = Directory.CreateTempSubdirectory("omegasolver-qos-");
+        try
+        {
+            string path = Path.Combine(directory.FullName, "reversible-state.json");
+            var state = new OmegaState
+            {
+                QoS = new QosState { OriginalValueCaptured = true, OriginalValueExists = true, OriginalValue = 20 }
+            };
+            state.SaveState(path);
+            string original = File.ReadAllText(path);
+            state.PowerPlan.OriginalSchemeGuid = Guid.NewGuid().ToString();
+
+            Assert.Throws<IOException>(() => state.SaveState(path, (file, payload) =>
+            {
+                File.WriteAllText(file, payload[..10]);
+                throw new IOException("Simulated interruption while writing.");
+            }));
+
+            string persisted = File.ReadAllText(path);
+            Assert.Equal(original, persisted);
+            var reloaded = JsonSerializer.Deserialize<OmegaState>(persisted)!;
+            var registry = new SimulatedRegistry { Value = 0 };
+            var operation = new QosOperation(registry, _ => { }, _ => { });
+            Assert.Equal(QosStatus.Done, operation.Restore(reloaded.QoS).Status);
+            Assert.Equal(20, registry.Value);
+            Assert.Single(directory.GetFiles());
+        }
+        finally { directory.Delete(recursive: true); }
+    }
+
+    [Fact]
+    public void WindowsRegistryDistinguishesMissingValueFromUnsupportedType()
+    {
+        string path = @"Software\OmegaSolver.QosTests-" + Guid.NewGuid().ToString("N");
+        try
+        {
+            var registry = new QosRegistry(Registry.CurrentUser, path);
+            var saved = new QosState();
+            var qos = new QosOperation(registry, next => saved = next, _ => { });
+            Assert.Null(registry.Read());
+
+            using var key = Registry.CurrentUser.CreateSubKey(path);
+            key.SetValue(QosRegistry.ValueName, "20", RegistryValueKind.String);
+            Assert.Equal("Qos_Unreadable", qos.Apply(saved).Detail);
+            Assert.Equal("20", key.GetValue(QosRegistry.ValueName));
+
+            key.DeleteValue(QosRegistry.ValueName);
+            Assert.Equal(QosStatus.Done, qos.Apply(saved).Status);
+            Assert.Equal(0, registry.Read());
+            Assert.Equal(QosStatus.Done, qos.Apply(saved).Status);
+            Assert.Equal(QosStatus.Done, qos.Restore(saved).Status);
+            Assert.Null(registry.Read());
+        }
+        finally { Registry.CurrentUser.DeleteSubKeyTree(path, throwOnMissingSubKey: false); }
+    }
+
+    private sealed class SimulatedRegistry : IQosRegistry
+    {
+        public int? Value { get; set; }
+        public Exception? ReadError { get; init; }
+        public Exception? WriteError { get; set; }
+        public int Writes { get; private set; }
+
+        public int? Read() => ReadError is null ? Value : throw ReadError;
+
+        public void Write(int? value)
+        {
+            Writes++;
+            if (WriteError is not null) throw WriteError;
+            Value = value;
+        }
+    }
+}

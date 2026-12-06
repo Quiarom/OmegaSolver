@@ -2,7 +2,7 @@ using System.Globalization;
 using System.IO;
 using System.Text;
 using System.Text.Json;
-using Microsoft.Win32;
+using System.Text.Json.Serialization;
 
 namespace OmegaSolver.Core;
 
@@ -21,9 +21,19 @@ public sealed class FastStartupState
 
 public sealed class QosState
 {
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public bool BackupUnreadable { get; init; }
     public string RegistryPath { get; set; } = @"HKLM:\SOFTWARE\Policies\Microsoft\Windows\Psched";
+    public bool? OriginalValueCaptured { get; set; }
     public bool OriginalValueExists { get; set; }
     public int? OriginalValue { get; set; }
+
+    internal bool HasBackup => !BackupUnreadable && (OriginalValueCaptured switch
+    {
+        true => OriginalValueExists == OriginalValue.HasValue,
+        null => OriginalValueExists && OriginalValue.HasValue,
+        false => false
+    });
 }
 
 public sealed class OmegaState
@@ -32,6 +42,7 @@ public sealed class OmegaState
     public string? SavedAt { get; set; }
     public PowerPlanState PowerPlan { get; set; } = new();
     public FastStartupState FastStartup { get; set; } = new();
+    [JsonConverter(typeof(QosStateConverter))]
     public QosState QoS { get; set; } = new();
 
     public Dictionary<string, string?> Services { get; set; } = new(StringComparer.OrdinalIgnoreCase)
@@ -50,45 +61,137 @@ public sealed class OmegaState
         Encoder = System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping,
         PropertyNameCaseInsensitive = true
     };
+    private static readonly object SaveGate = new();
+    internal static QosOperationGate QosGate { get; } = new();
+
+    private sealed class QosStateConverter : JsonConverter<QosState>
+    {
+        public override bool HandleNull => true;
+
+        public override QosState Read(ref Utf8JsonReader reader, Type typeToConvert, JsonSerializerOptions options)
+        {
+            using var value = JsonDocument.ParseValue(ref reader);
+            try
+            {
+                return value.RootElement.Deserialize<QosState>(options) ?? new() { BackupUnreadable = true };
+            }
+            catch (JsonException)
+            {
+                return new() { BackupUnreadable = true };
+            }
+        }
+
+        public override void Write(Utf8JsonWriter writer, QosState value, JsonSerializerOptions options) =>
+            JsonSerializer.Serialize(writer, value, options);
+    }
 
     public static string PathFile => AppPaths.ReversibleStatePath;
 
-    public static OmegaState Load()
+    public static OmegaState Load() => Load(PathFile, protectedLocation: true);
+
+    internal static OmegaState Load(string path) => Load(path, protectedLocation: false);
+
+    private static OmegaState Load(string path, bool protectedLocation)
     {
         try
         {
-            if (File.Exists(PathFile))
+            lock (SaveGate)
+                return ReadWithLock(path, protectedLocation);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            Log.Write("No se pudo leer reversible-state.json: " + ex.Message);
+            return new OmegaState { QoS = new QosState { BackupUnreadable = true } };
+        }
+    }
+
+    private static OmegaState ReadWithLock(string path, bool protectedLocation)
+    {
+        using var lease = LockState(path, protectedLocation);
+        return ReadState(path, out _);
+    }
+
+    private static OmegaState ReadState(string path, out bool missing)
+    {
+        missing = false;
+        try
+        {
+            var loaded = JsonSerializer.Deserialize<OmegaState>(File.ReadAllText(path), Options);
+            if (loaded is not null && loaded.Version == 1 && loaded.QoS is not null)
             {
-                var loaded = JsonSerializer.Deserialize<OmegaState>(File.ReadAllText(PathFile), Options);
-                if (loaded is not null && loaded.Version == 1)
+                loaded.Services ??= new(StringComparer.OrdinalIgnoreCase);
+                foreach (string name in ServiceNames)
                 {
-                    loaded.Services ??= new(StringComparer.OrdinalIgnoreCase);
-                    foreach (string name in ServiceNames)
-                    {
-                        if (!loaded.Services.ContainsKey(name)) loaded.Services[name] = null;
-                    }
-                    return loaded;
+                    if (!loaded.Services.ContainsKey(name)) loaded.Services[name] = null;
                 }
+                return loaded;
             }
+        }
+        catch (Exception ex) when (ex is FileNotFoundException or DirectoryNotFoundException)
+        {
+            missing = true;
+            return new OmegaState();
         }
         catch (Exception ex)
         {
             Log.Write("No se pudo leer reversible-state.json: " + ex.Message);
         }
-        return new OmegaState();
+        return new OmegaState { QoS = new QosState { BackupUnreadable = true } };
     }
 
-    public void Save()
+    public void Save() => Save(PathFile, protectedLocation: true);
+
+    internal void Save(string path) => Save(path, protectedLocation: false);
+
+    private void Save(string path, bool protectedLocation)
     {
         try
         {
-            Directory.CreateDirectory(AppPaths.StateDir);
-            SavedAt = DateTime.Now.ToString("o", CultureInfo.InvariantCulture);
-            File.WriteAllText(PathFile, JsonSerializer.Serialize(this, Options), new UTF8Encoding(true));
+            lock (SaveGate)
+            {
+                using var lease = LockState(path, protectedLocation);
+                var saved = ReadState(path, out bool missing).QoS;
+                if ((!missing && !saved.BackupUnreadable) || !QoS.HasBackup)
+                    QoS = saved;
+                SaveState(path);
+            }
         }
         catch (Exception ex)
         {
             Log.Write("[WARN] Error guardando estado reversible: " + ex.Message);
+        }
+    }
+
+    private static FileStream LockState(string path, bool protectedLocation) =>
+        MachineFileLock.WaitFor(protectedLocation
+            ? () => MachineFileLock.Open("State")
+            : () => File.Open(path + ".lock", FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None),
+            TimeSpan.FromSeconds(5));
+
+    internal void SaveState(string path, Action<string, string>? write = null)
+    {
+        lock (SaveGate)
+        {
+            Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+            string pending = path + "." + Guid.NewGuid().ToString("N") + ".tmp";
+            string? previousSavedAt = SavedAt;
+            try
+            {
+                SavedAt = DateTime.Now.ToString("o", CultureInfo.InvariantCulture);
+                write ??= (file, contents) => File.WriteAllText(file, contents, new UTF8Encoding(true));
+                write(pending, JsonSerializer.Serialize(this, Options));
+                File.Move(pending, path, overwrite: true);
+            }
+            catch
+            {
+                SavedAt = previousSavedAt;
+                try { File.Delete(pending); }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+                {
+                    Log.Write("[WARN] " + ex.Message);
+                }
+                throw;
+            }
         }
     }
 
@@ -98,7 +201,32 @@ public sealed class OmegaState
     private static readonly string[] DefaultRunning =
         { "wuauserv", "bits", "cryptsvc", "appidsvc" };
 
-    public static OmegaState Current { get; set; } = Load();
+    private static readonly CurrentState Cached = new(PathFile, protectedLocation: true);
+
+    public static OmegaState Current
+    {
+        get => Cached.Value;
+        set => Cached.Value = value;
+    }
+
+    internal sealed class CurrentState(string path, bool protectedLocation = false)
+    {
+        private OmegaState? _value;
+
+        internal OmegaState Value
+        {
+            get
+            {
+                lock (SaveGate)
+                    return _value ??= ReadWithLock(path, protectedLocation);
+            }
+            set
+            {
+                lock (SaveGate)
+                    _value = value;
+            }
+        }
+    }
 
     public void SaveBeforeDeepClean()
     {
@@ -138,32 +266,24 @@ public sealed class OmegaState
         Save();
     }
 
-    public void SaveBeforeQoSChange()
+    internal void SaveQosState(QosState snapshot) => SaveQosState(snapshot, PathFile, protectedLocation: true);
+
+    internal void SaveQosState(QosState snapshot, string path, Action<string, string>? write = null) =>
+        SaveQosState(snapshot, path, protectedLocation: false, write);
+
+    private void SaveQosState(QosState snapshot, string path, bool protectedLocation, Action<string, string>? write = null)
     {
-        if (!QoS.OriginalValueExists)
+        lock (SaveGate)
         {
-            try
-            {
-                using var key = Registry.LocalMachine.OpenSubKey(@"SOFTWARE\Policies\Microsoft\Windows\Psched");
-                object? value = key?.GetValue("NonBestEffortLimit");
-                if (value is null)
-                {
-                    QoS.OriginalValueExists = false;
-                    QoS.OriginalValue = null;
-                }
-                else
-                {
-                    QoS.OriginalValueExists = true;
-                    QoS.OriginalValue = Convert.ToInt32(value, CultureInfo.InvariantCulture);
-                }
-            }
-            catch
-            {
-                QoS.OriginalValueExists = false;
-                QoS.OriginalValue = null;
-            }
+            using var lease = LockState(path, protectedLocation);
+            var latest = ReadState(path, out _);
+            if (latest.QoS.BackupUnreadable)
+                throw new IOException("No se pudo leer el respaldo de QoS.");
+            latest.QoS = snapshot;
+            latest.SaveState(path, write);
+            QoS = snapshot;
+            SavedAt = latest.SavedAt;
         }
-        Save();
     }
 
     public static void RestoreServices()
