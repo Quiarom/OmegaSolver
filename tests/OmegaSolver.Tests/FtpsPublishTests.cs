@@ -115,6 +115,21 @@ public class FtpsPublishTests
         Assert.DoesNotContain(server.Commands, command => command.StartsWith("STOR ", StringComparison.Ordinal));
     }
 
+    [Fact]
+    public void WorkingDirectoryWithTrailingSpaceIsNotRedirectedToSibling()
+    {
+        using var server = new ScriptedServer(uploadOnly: true) { WorkingDirectory = "/drop " };
+        server.Files["/drop/report.pdf"] = Encoding.UTF8.GetBytes("original");
+        using var client = server.Connect();
+        Assert.Throws<IOException>(() =>
+        {
+            string path = FtpsTransfer.EnsureDestination(client, [], new HashSet<string>());
+            WithFile(local => FtpsTransfer.UploadFile(client, path + "/report.pdf", local));
+        });
+        Assert.Equal("original", Encoding.UTF8.GetString(server.Files["/drop/report.pdf"]));
+        Assert.DoesNotContain(server.Commands, command => command.StartsWith("STOR ", StringComparison.Ordinal));
+    }
+
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
@@ -197,6 +212,7 @@ public class FtpsPublishTests
         public System.Collections.Concurrent.ConcurrentDictionary<string, byte[]> Files { get; } = new();
         public System.Collections.Concurrent.ConcurrentQueue<string> Commands { get; } = new();
         public HashSet<string> Directories { get; } = new();
+        public string WorkingDirectory { get; init; } = "/";
 
         public ScriptedServer(bool replacementFails = false, bool uploadOnly = false, bool destinationDenied = false,
             string? sourceRefusal = null, string? destinationRefusal = null, string? existingDestinationReply = null)
@@ -250,7 +266,7 @@ public class FtpsPublishTests
                         case "PASS": reply = "230 Logged in."; break;
                         case "SYST": reply = "215 UNIX Type: L8"; break;
                         case "FEAT": reply = "211-Features\r\n SIZE\r\n UTF8\r\n211 End"; break;
-                        case "PWD": reply = "257 \"/\""; break;
+                        case "PWD": reply = $"257 \"{WorkingDirectory}\""; break;
                         case "MKD": reply = "257 Created."; break;
                         case "EPSV":
                             data?.Stop();
