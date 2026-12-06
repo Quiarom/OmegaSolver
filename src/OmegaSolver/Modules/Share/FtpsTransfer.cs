@@ -86,9 +86,8 @@ internal static class FtpsTransfer
 
     private static void VerifyReplacementTargetIsFile(FtpClient client, string remotePath)
     {
-        bool isFile = client.HasFeature(FtpCapability.MLST)
-            ? client.GetObjectInfo(remotePath)?.Type == FtpObjectType.File
-            : client.GetFileSize(remotePath) >= 0;
+        FtpListItem? target = client.HasFeature(FtpCapability.MLST) ? client.GetObjectInfo(remotePath) : null;
+        bool isFile = target != null ? target.Type == FtpObjectType.File : client.GetFileSize(remotePath) >= 0;
         if (!isFile)
             throw new IOException($"No se pudo confirmar que el destino FTPS {remotePath} sea un archivo.");
     }

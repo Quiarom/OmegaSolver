@@ -68,6 +68,19 @@ public class FtpsPublishTests
     }
 
     [Fact]
+    public void ReplacementContinuesIfMlstIsDeniedButSizeConfirmsFile()
+    {
+        using var server = new ScriptedServer(existingDestinationReply: "550 File exists.") { MlstReply = "550 Permission denied." };
+        using var client = server.Connect();
+        WithFile(path => FtpsTransfer.UploadFile(client, "/report.pdf", path));
+        Assert.Equal("replacement", Encoding.UTF8.GetString(server.Files["/report.pdf"]));
+        Assert.Single(server.Files);
+        Assert.Contains("MLST /report.pdf", server.Commands);
+        Assert.Contains("SIZE /report.pdf", server.Commands);
+        Assert.DoesNotContain("DELE /report.pdf", server.Commands);
+    }
+
+    [Fact]
     public void ExistingDirectoryIsNotMovedAsideToPublishFile()
     {
         using var server = new ScriptedServer();
@@ -76,6 +89,24 @@ public class FtpsPublishTests
         WithFile(path => Assert.Throws<IOException>(() => FtpsTransfer.UploadFile(client, "/report.pdf", path)));
         Assert.Contains("/report.pdf", server.Directories);
         Assert.Empty(server.Files);
+        Assert.DoesNotContain("RNFR /report.pdf", server.Commands);
+    }
+
+    [Fact]
+    public void DirectoryReportedByMlstIsNotMovedEvenIfSizeSucceeds()
+    {
+        using var server = new ScriptedServer
+        {
+            MlstReply = "250-Listing\r\n type=dir; /report.pdf\r\n250 End",
+            DirectorySizeReply = "213 4096"
+        };
+        server.Directories.Add("/report.pdf");
+        using var client = server.Connect();
+        WithFile(path => Assert.Throws<IOException>(() => FtpsTransfer.UploadFile(client, "/report.pdf", path)));
+        Assert.Contains("/report.pdf", server.Directories);
+        Assert.Empty(server.Files);
+        Assert.Contains("MLST /report.pdf", server.Commands);
+        Assert.DoesNotContain("SIZE /report.pdf", server.Commands);
         Assert.DoesNotContain("RNFR /report.pdf", server.Commands);
     }
 
@@ -213,6 +244,8 @@ public class FtpsPublishTests
         public System.Collections.Concurrent.ConcurrentQueue<string> Commands { get; } = new();
         public HashSet<string> Directories { get; } = new();
         public string WorkingDirectory { get; init; } = "/";
+        public string? MlstReply { get; init; }
+        public string? DirectorySizeReply { get; init; }
 
         public ScriptedServer(bool replacementFails = false, bool uploadOnly = false, bool destinationDenied = false,
             string? sourceRefusal = null, string? destinationRefusal = null, string? existingDestinationReply = null)
@@ -265,7 +298,8 @@ public class FtpsPublishTests
                         case "USER": reply = "331 Password required."; break;
                         case "PASS": reply = "230 Logged in."; break;
                         case "SYST": reply = "215 UNIX Type: L8"; break;
-                        case "FEAT": reply = "211-Features\r\n SIZE\r\n UTF8\r\n211 End"; break;
+                        case "FEAT": reply = "211-Features\r\n SIZE\r\n UTF8\r\n" +
+                                (MlstReply == null ? "" : " MLST type*;size*;\r\n") + "211 End"; break;
                         case "PWD": reply = $"257 \"{WorkingDirectory}\""; break;
                         case "MKD": reply = "257 Created."; break;
                         case "EPSV":
@@ -285,8 +319,10 @@ public class FtpsPublishTests
                             }
                             reply = "226 Transfer complete.";
                             break;
+                        case "MLST": reply = MlstReply ?? "502 Not implemented."; break;
                         case "SIZE":
-                            reply = Files.TryGetValue(path, out var size) ? $"213 {size.Length}" : "550 Not found.";
+                            reply = Files.TryGetValue(path, out var size) ? $"213 {size.Length}" :
+                                Directories.Contains(path) && DirectorySizeReply != null ? DirectorySizeReply : "550 Not found.";
                             break;
                         case "RNFR":
                             source = _uploadOnly || _sourceRefusal != null ? null : path;
