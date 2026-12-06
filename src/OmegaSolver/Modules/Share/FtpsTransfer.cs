@@ -34,29 +34,37 @@ internal static class FtpsTransfer
         {
             UploadVerified(client, localFile, stagedPath, sourceLength);
 
+            FtpReply source = client.Execute($"RNFR {stagedPath}");
+            if (source.Success)
+            {
+                FtpReply destination = client.Execute($"RNTO {remotePath}");
+                if (destination.Success)
+                {
+                    deleteStagedOnFailure = false;
+                    return;
+                }
+                if (IsRenameOverRefusal(destination))
+                {
+                    deleteStagedOnFailure = false;
+                    ReplaceWithBackup(client, stagedPath, remotePath);
+                    return;
+                }
+                if (destination.Code != "502") throw new FtpCommandException(destination);
+            }
+            else if (source.Code?.StartsWith('5') != true)
+            {
+                throw new FtpCommandException(source);
+            }
+
+            Log.Write($"FTPS: el servidor no permite renombrar el temporal. Se subirá directamente a {remotePath} sin reemplazo seguro.");
             try
             {
-                client.Rename(stagedPath, remotePath);
+                UploadVerified(client, localFile, remotePath, sourceLength);
             }
-            catch (FtpCommandException ex) when (IsRenameOverRefusal(client, ex))
+            catch (Exception uploadError) when (IsTransferFailure(uploadError))
             {
-                deleteStagedOnFailure = false;
-                ReplaceWithBackup(client, stagedPath, remotePath);
+                throw new IOException($"Falló la subida directa a {remotePath}. El destino puede haber quedado incompleto.", uploadError);
             }
-            catch (FtpCommandException ex) when (IsRenameSourceDenied(client, ex))
-            {
-                Log.Write($"FTPS: el servidor no permite renombrar el temporal. Se subirá directamente a {remotePath} sin reemplazo seguro.");
-                try
-                {
-                    UploadVerified(client, localFile, remotePath, sourceLength);
-                }
-                catch (Exception uploadError) when (IsTransferFailure(uploadError))
-                {
-                    throw new IOException($"Falló la subida directa a {remotePath}. El destino puede haber quedado incompleto.", uploadError);
-                }
-                return;
-            }
-            deleteStagedOnFailure = false;
         }
         finally
         {
@@ -74,14 +82,6 @@ internal static class FtpsTransfer
         if (remoteLength >= 0 && remoteLength != sourceLength)
             throw new IOException("No se pudo verificar que el archivo remoto esté completo.");
     }
-
-    private static bool IsRenameSourceDenied(FtpClient client, FtpCommandException exception) =>
-        client.LastReplies is { Count: >= 2 } replies && replies[1].Code != "350" &&
-        (exception.CompletionCode is "500" or "502" or "504" ||
-         exception.CompletionCode == "550" &&
-         Regex.IsMatch(client.LastReply.Message?.Trim() ?? "",
-             @"^(?:permission denied|access denied|not enough privileges)[.!]?$",
-             RegexOptions.IgnoreCase | RegexOptions.CultureInvariant));
 
     private static void ReplaceWithBackup(FtpClient client, string stagedPath, string remotePath)
     {
@@ -137,10 +137,9 @@ internal static class FtpsTransfer
         }
     }
 
-    private static bool IsRenameOverRefusal(FtpClient client, FtpCommandException exception) =>
-        exception.CompletionCode is "550" or "553" &&
-        client.LastReplies is { Count: >= 2 } replies && replies[1].Code == "350" &&
-        Regex.IsMatch(client.LastReply.Message?.Trim() ?? "",
+    private static bool IsRenameOverRefusal(FtpReply reply) =>
+        reply.Code is "550" or "553" &&
+        Regex.IsMatch(reply.Message?.Trim() ?? "",
             @"^(?:the )?(?:file|destination(?: file)?|target(?: file)?) (?:already )?exists[.!]?$",
             RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
 

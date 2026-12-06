@@ -32,6 +32,29 @@ public class FtpsPublishTests
     }
 
     [Fact]
+    public void SourceRenamePermissionDenialAllowsDirectUpload()
+    {
+        using var server = new ScriptedServer(sourceRefusal: "550 Rename permission denied.");
+        using var client = server.Connect();
+        WithFile(path => FtpsTransfer.UploadFile(client, "/new.pdf", path));
+        Assert.Equal("replacement", Encoding.UTF8.GetString(server.Files["/new.pdf"]));
+        Assert.Single(server.Files);
+        Assert.DoesNotContain(server.Commands, command => command.StartsWith("RNTO ", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public void DestinationRenameNotImplementedAllowsDirectUpload()
+    {
+        using var server = new ScriptedServer(destinationRefusal: "502 RNTO not implemented.");
+        using var client = server.Connect();
+        WithFile(path => FtpsTransfer.UploadFile(client, "/report.pdf", path));
+        Assert.Equal("replacement", Encoding.UTF8.GetString(server.Files["/report.pdf"]));
+        Assert.Single(server.Files);
+        Assert.Contains("RNTO /report.pdf", server.Commands);
+        Assert.Contains("STOR /report.pdf", server.Commands);
+    }
+
+    [Fact]
     public void DestinationPermissionDenialDoesNotTriggerDirectUpload()
     {
         using var server = new ScriptedServer(destinationDenied: true);
@@ -101,15 +124,21 @@ public class FtpsPublishTests
         private readonly bool _replacementFails;
         private readonly bool _uploadOnly;
         private readonly bool _destinationDenied;
+        private readonly string? _sourceRefusal;
+        private readonly string? _destinationRefusal;
         public System.Collections.Concurrent.ConcurrentDictionary<string, byte[]> Files { get; } = new();
         public System.Collections.Concurrent.ConcurrentQueue<string> Commands { get; } = new();
 
-        public ScriptedServer(bool replacementFails = false, bool uploadOnly = false, bool destinationDenied = false)
+        public ScriptedServer(bool replacementFails = false, bool uploadOnly = false, bool destinationDenied = false,
+            string? sourceRefusal = null, string? destinationRefusal = null)
         {
             _replacementFails = replacementFails;
             _uploadOnly = uploadOnly;
             _destinationDenied = destinationDenied;
-            if (replacementFails || destinationDenied) Files["/report.pdf"] = Encoding.UTF8.GetBytes("original");
+            _sourceRefusal = sourceRefusal;
+            _destinationRefusal = destinationRefusal;
+            if (replacementFails || destinationDenied || destinationRefusal != null)
+                Files["/report.pdf"] = Encoding.UTF8.GetBytes("original");
             _listener.Start();
             _worker = Task.Run(Serve);
         }
@@ -174,11 +203,12 @@ public class FtpsPublishTests
                             reply = Files.TryGetValue(path, out var size) ? $"213 {size.Length}" : "550 Not found.";
                             break;
                         case "RNFR":
-                            source = _uploadOnly ? null : path;
-                            reply = _uploadOnly ? "550 Permission denied." : "350 Ready.";
+                            source = _uploadOnly || _sourceRefusal != null ? null : path;
+                            reply = _sourceRefusal ?? (_uploadOnly ? "550 Permission denied." : "350 Ready.");
                             break;
                         case "RNTO":
-                            if (_destinationDenied) reply = "550 Permission denied.";
+                            if (_destinationRefusal != null) reply = _destinationRefusal;
+                            else if (_destinationDenied) reply = "550 Permission denied.";
                             else if (Files.ContainsKey(path)) reply = "550 File exists.";
                             else if (_replacementFails && path == "/report.pdf" && source!.EndsWith(".part", StringComparison.Ordinal))
                                 reply = "550 Test refused publication.";
