@@ -179,6 +179,26 @@ public class QosTests
     }
 
     [Fact]
+    public void InvalidQosFieldsDoNotDiscardExistingPowerAndServiceBackups()
+    {
+        using var fixture = new StateFixture();
+        File.WriteAllText(fixture.Path, """
+            {"Version":1,"PowerPlan":{"OriginalSchemeGuid":"prior-power-backup"},
+             "Services":{"bits":"Running"},"QoS":{"OriginalValue":"invalid-dword"}}
+            """);
+
+        var state = OmegaState.Load(fixture.Path);
+        state.Services["wuauserv"] = "Running";
+        state.Save(fixture.Path);
+
+        var persisted = OmegaState.Load(fixture.Path);
+        Assert.Equal("prior-power-backup", persisted.PowerPlan.OriginalSchemeGuid);
+        Assert.Equal("Running", persisted.Services["bits"]);
+        Assert.Equal("Running", persisted.Services["wuauserv"]);
+        Assert.True(persisted.QoS.BackupUnreadable);
+    }
+
+    [Fact]
     public void QosSavePreservesNewerBackupsFromAnotherSnapshot()
     {
         using var fixture = new StateFixture();

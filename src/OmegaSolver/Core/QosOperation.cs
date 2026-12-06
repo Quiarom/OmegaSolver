@@ -21,15 +21,13 @@ internal sealed class QosOperationGate
 {
     private readonly object _gate = new();
 
-    internal T Run<T>(Func<T> work, Func<T> busy)
+    internal QosResult Run(bool restoring, Func<QosResult> work)
     {
-        if (!Monitor.TryEnter(_gate)) return busy();
+        if (!Monitor.TryEnter(_gate))
+            return new(restoring ? QosStatus.Partial : QosStatus.Failed, "Qos_Busy");
         try { return work(); }
         finally { Monitor.Exit(_gate); }
     }
-
-    internal QosResult Run(bool restoring, Func<QosResult> work) => Run(work,
-        () => new QosResult(restoring ? QosStatus.Partial : QosStatus.Failed, "Qos_Busy"));
 }
 
 internal sealed class QosOperation(IQosRegistry registry, Action<QosState> persist, Action<Exception> log)

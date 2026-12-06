@@ -35,6 +35,7 @@ public sealed class OmegaState
     public string? SavedAt { get; set; }
     public PowerPlanState PowerPlan { get; set; } = new();
     public FastStartupState FastStartup { get; set; } = new();
+    [JsonConverter(typeof(QosStateConverter))]
     public QosState QoS { get; set; } = new() { OriginalValueCaptured = false };
 
     public Dictionary<string, string?> Services { get; set; } = new(StringComparer.OrdinalIgnoreCase)
@@ -55,6 +56,27 @@ public sealed class OmegaState
     };
     private static readonly object SaveGate = new();
     internal static QosOperationGate QosGate { get; } = new();
+
+    private sealed class QosStateConverter : JsonConverter<QosState>
+    {
+        public override bool HandleNull => true;
+
+        public override QosState Read(ref Utf8JsonReader reader, Type typeToConvert, JsonSerializerOptions options)
+        {
+            using var value = JsonDocument.ParseValue(ref reader);
+            try
+            {
+                return value.RootElement.Deserialize<QosState>(options) ?? new() { BackupUnreadable = true };
+            }
+            catch (JsonException)
+            {
+                return new() { BackupUnreadable = true };
+            }
+        }
+
+        public override void Write(Utf8JsonWriter writer, QosState value, JsonSerializerOptions options) =>
+            JsonSerializer.Serialize(writer, value, options);
+    }
 
     public static string PathFile => AppPaths.ReversibleStatePath;
 
