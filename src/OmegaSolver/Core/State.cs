@@ -96,16 +96,19 @@ public sealed class OmegaState
         try
         {
             lock (SaveGate)
-            {
-                using var lease = LockState(path, protectedLocation);
-                return ReadState(path, out _);
-            }
+                return ReadWithLock(path, protectedLocation);
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
             Log.Write("No se pudo leer reversible-state.json: " + ex.Message);
             return new OmegaState { QoS = new QosState { BackupUnreadable = true } };
         }
+    }
+
+    private static OmegaState ReadWithLock(string path, bool protectedLocation)
+    {
+        using var lease = LockState(path, protectedLocation);
+        return ReadState(path, out _);
     }
 
     private static OmegaState ReadState(string path, out bool missing)
@@ -198,7 +201,32 @@ public sealed class OmegaState
     private static readonly string[] DefaultRunning =
         { "wuauserv", "bits", "cryptsvc", "appidsvc" };
 
-    public static OmegaState Current { get; set; } = Load();
+    private static readonly CurrentState Cached = new(PathFile, protectedLocation: true);
+
+    public static OmegaState Current
+    {
+        get => Cached.Value;
+        set => Cached.Value = value;
+    }
+
+    internal sealed class CurrentState(string path, bool protectedLocation = false)
+    {
+        private OmegaState? _value;
+
+        internal OmegaState Value
+        {
+            get
+            {
+                lock (SaveGate)
+                    return _value ??= ReadWithLock(path, protectedLocation);
+            }
+            set
+            {
+                lock (SaveGate)
+                    _value = value;
+            }
+        }
+    }
 
     public void SaveBeforeDeepClean()
     {

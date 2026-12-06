@@ -7,6 +7,31 @@ namespace OmegaSolver.Tests;
 
 public class QosTests
 {
+    [Fact]
+    public void FirstReadCanRetryAfterLockTimeoutWithoutLosingBackups()
+    {
+        using var fixture = new StateFixture();
+        var original = new OmegaState();
+        original.PowerPlan.OriginalSchemeGuid = "original-power-plan";
+        original.Services["bits"] = "Running";
+        original.Save(fixture.Path);
+        var cache = new OmegaState.CurrentState(fixture.Path);
+
+        Exception? blocked;
+        using (File.Open(fixture.Path + ".lock", FileMode.Open, FileAccess.ReadWrite, FileShare.None))
+            blocked = Record.Exception(() => { _ = cache.Value; });
+
+        var current = cache.Value;
+        current.Services["wuauserv"] = "Stopped";
+        current.Save(fixture.Path);
+
+        var persisted = OmegaState.Load(fixture.Path);
+        Assert.Equal("original-power-plan", persisted.PowerPlan.OriginalSchemeGuid);
+        Assert.Equal("Running", persisted.Services["bits"]);
+        Assert.Equal("Stopped", persisted.Services["wuauserv"]);
+        Assert.IsType<IOException>(blocked);
+    }
+
     [Theory]
     [InlineData(true)]
     [InlineData(false)]
