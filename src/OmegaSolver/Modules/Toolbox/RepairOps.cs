@@ -219,11 +219,7 @@ public static class RepairOps
             await TaskRunner.RunAsync(owner, title, Steps("Task_QoS_Step", 3),
                 async (_, ct) =>
                 {
-                    result = await Task.Run(() =>
-                    {
-                        var state = OmegaState.Current;
-                        return QosWork(state).Apply(state.QoS);
-                    }, ct);
+                    result = await Task.Run(() => RunQos(restoring: false), ct);
                 }, 900, title, reportErrors: false);
         }
         catch (Exception ex) { LogQosError(ex); }
@@ -287,7 +283,7 @@ public static class RepairOps
                 Log.Write(Loc.Get("Revert_PowerRestored"));
             }
 
-            var result = QosWork(state).Restore(state.QoS);
+            var result = RunQos(restoring: true);
 
             if (state.FastStartup.OriginalHibernationEnabled == true)
             {
@@ -307,6 +303,25 @@ public static class RepairOps
 
     private static QosOperation QosWork(OmegaState state) =>
         new(new QosRegistry(Registry.LocalMachine, QosRegistry.Subkey), state.SaveQosState, LogQosError);
+
+    private static QosResult RunQos(bool restoring)
+    {
+        try
+        {
+            return OmegaState.QosGate.Run(restoring, () =>
+            {
+                var state = OmegaState.Current;
+                var saved = OmegaState.Load().QoS;
+                var operation = QosWork(state);
+                return restoring ? operation.Restore(saved) : operation.Apply(saved);
+            });
+        }
+        catch (Exception ex) when (ex is UnauthorizedAccessException or IOException)
+        {
+            LogQosError(ex);
+            return new(restoring ? QosStatus.Partial : QosStatus.Failed, "Qos_Unexpected");
+        }
+    }
 
     private static void LogQosError(Exception ex) => Log.Write("[QoS] " + ex.Message);
 

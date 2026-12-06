@@ -52,6 +52,7 @@ public sealed class OmegaState
         PropertyNameCaseInsensitive = true
     };
     private static readonly object SaveGate = new();
+    internal static QosOperationGate QosGate { get; } = new(QosOperationGate.MachineName);
 
     public static string PathFile => AppPaths.ReversibleStatePath;
 
@@ -85,7 +86,14 @@ public sealed class OmegaState
     {
         try
         {
-            SaveState(PathFile);
+            QosGate.Run(() =>
+            {
+                var saved = Load().QoS;
+                if (saved.BackupUnreadable) throw new IOException("No se pudo leer el respaldo de QoS.");
+                QoS = saved;
+                SaveState(PathFile);
+                return true;
+            }, () => throw new IOException("Ya hay una operación de QoS en curso."));
         }
         catch (Exception ex)
         {

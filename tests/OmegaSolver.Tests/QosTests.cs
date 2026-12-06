@@ -113,6 +113,41 @@ public class QosTests
     }
 
     [Fact]
+    public async Task PendingApplyRejectsOverlappingRestoreWithoutClearingItsBackup()
+    {
+        string name = "OmegaSolver-QosTests-" + Guid.NewGuid().ToString("N");
+        var gate = new QosOperationGate(name);
+        var otherSession = new QosOperationGate(name);
+        using var backupSaved = new ManualResetEventSlim();
+        using var finishApply = new ManualResetEventSlim();
+        var registry = new SimulatedRegistry { Value = 20 };
+        var saved = new QosState();
+        var apply = new QosOperation(registry, value =>
+        {
+            saved = value;
+            backupSaved.Set();
+            Assert.True(finishApply.Wait(TimeSpan.FromSeconds(10)));
+        }, _ => { });
+        var revert = new QosOperation(registry, value => saved = value, _ => { });
+        var worker = Task.Run(() => gate.Run(false, () => apply.Apply(saved)));
+        try
+        {
+            Assert.True(backupSaved.Wait(TimeSpan.FromSeconds(10)));
+            Assert.Equal(new QosResult(QosStatus.Partial, "Qos_Busy"),
+                otherSession.Run(true, () => revert.Restore(saved)));
+        }
+        finally
+        {
+            finishApply.Set();
+            await worker;
+        }
+
+        Assert.Equal(0, registry.Value);
+        Assert.Equal(QosStatus.Done, otherSession.Run(true, () => revert.Restore(saved)).Status);
+        Assert.Equal(20, registry.Value);
+    }
+
+    [Fact]
     public void InterruptedSharedSavePreservesQosBackupForRestart()
     {
         var directory = Directory.CreateTempSubdirectory("omegasolver-qos-");
