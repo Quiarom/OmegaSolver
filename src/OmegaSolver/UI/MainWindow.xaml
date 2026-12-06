@@ -951,7 +951,7 @@
                             <TextBlock x:Name="lblFooterNotice" Grid.Column="1" VerticalAlignment="Center"
                                        Foreground="{DynamicResource ThemeMutedText}" TextWrapping="Wrap"
                                        FontSize="10.5" MaxWidth="420" TextAlignment="Right"
-                                       Text="Los cambios reversibles se guardan localmente en el equipo."/>
+                                       Text="Los cambios reversibles se guardan en este equipo. Revertir no recupera los archivos borrados por la limpieza."/>
                         </Grid>
                     </Border>
                 </Grid>

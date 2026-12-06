@@ -379,8 +379,8 @@ public partial class MainWindow : Window
         btnLogCleanAdv.Click += async (_, _) => await CleanupOps.LogsCleanAsync();
         btnFullRepairBasic.Click += async (_, _) => await RepairOps.FullRepairAsync();
         btnFullRepairAdv.Click += async (_, _) => await RepairOps.FullRepairAsync();
-        btnFullCleanBasic.Click += async (_, _) => await CleanupOps.OneClickAsync();
-        btnFullCleanAdv.Click += async (_, _) => await CleanupOps.OneClickAsync();
+        btnFullCleanBasic.Click += (_, _) => new CleanupPreviewWindow(this, CleanupEngine.AnalyzeLocalAsync).ShowDialog();
+        btnFullCleanAdv.Click += (_, _) => new CleanupPreviewWindow(this, CleanupEngine.AnalyzeLocalAsync).ShowDialog();
 
         btnCreateRestorePointBasic.Click += async (_, _) => await RepairOps.RestorePointAsync();
         btnCreateRestorePointAdv.Click += async (_, _) => await RepairOps.RestorePointAsync();

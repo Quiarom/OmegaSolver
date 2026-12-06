@@ -13,17 +13,36 @@ public sealed record CleanupTarget(string Path, string Label, bool DeepOnly)
 
 public static class CleanupTargets
 {
-    public static List<CleanupTarget> Build(Settings settings, bool deep)
+    public static List<CleanupTarget> Build(Settings settings, bool deep) => Build(settings, deep, null);
+
+    internal static List<CleanupTarget> Build(Settings settings, bool deep, Action<string, string>? excluded)
     {
         var targets = new List<CleanupTarget>();
         var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
+        IDisposable? OpenForPreview(string path)
+        {
+            try
+            {
+                var lease = CleanupPreviewAccess.LockDirectory(path, out string reason);
+                if (lease is null) excluded?.Invoke(path, reason);
+                return lease;
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException)
+            {
+                excluded?.Invoke(path, "CleanupPreview_OmitInaccessible");
+                return null;
+            }
+        }
 
         void Add(string path, string label, bool deepOnly)
         {
             try
             {
-                if (string.IsNullOrWhiteSpace(path) || !Directory.Exists(path)) return;
+                if (string.IsNullOrWhiteSpace(path)) return;
                 string full = Path.GetFullPath(path);
+                using var lease = excluded is null ? null : OpenForPreview(full);
+                if (excluded is null ? !Directory.Exists(path) : lease is null) return;
                 if (!seen.Add(full.TrimEnd('\\'))) return;
                 targets.Add(new CleanupTarget(full, label, deepOnly));
             }
@@ -38,9 +57,10 @@ public static class CleanupTargets
             "Temporales del sistema", false);
 
         string local = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
-        AddBrowserCaches(local, @"Microsoft\Edge\User Data", "Edge", Add);
-        AddBrowserCaches(local, @"Google\Chrome\User Data", "Chrome", Add);
-        AddFirefoxCaches(local, Add);
+        Func<string, IDisposable?>? open = excluded is null ? null : OpenForPreview;
+        AddBrowserCaches(local, @"Microsoft\Edge\User Data", "Edge", Add, open);
+        AddBrowserCaches(local, @"Google\Chrome\User Data", "Chrome", Add, open);
+        AddFirefoxCaches(local, Add, open);
 
         if (deep)
         {
@@ -50,10 +70,14 @@ public static class CleanupTargets
             Add(Path.Combine(windows, @"Logs\CBS"), "Registros de CBS antiguos", true);
         }
 
-        foreach (string custom in settings.CustomCleanPaths)
+        foreach (string custom in settings.CustomCleanPaths ?? [])
         {
+            using var lease = excluded is null ? null : OpenForPreview(custom?.Trim().Trim('"') ?? "");
+            if (excluded is not null && lease is null) continue;
             if (TryGetSafeCustomPath(custom, out string full))
                 targets.Add(new CleanupTarget(full, "Ruta personalizada: " + custom, deep) { IsCustom = true });
+            else
+                excluded?.Invoke(custom ?? "", "CleanupPreview_OmitProtected");
         }
 
         return targets;
@@ -64,7 +88,7 @@ public static class CleanupTargets
     /// completo: ahi viven marcadores, historial y contrasenas.
     /// </summary>
     private static void AddBrowserCaches(string local, string userDataRelative, string browser,
-        Action<string, string, bool> add)
+        Action<string, string, bool> add, Func<string, IDisposable?>? open)
     {
         string userData = Path.Combine(local, userDataRelative);
         string[] caches = { "Cache", "Code Cache", "GPUCache" };
@@ -72,7 +96,8 @@ public static class CleanupTargets
 
         try
         {
-            if (!Directory.Exists(userData)) return;
+            using var lease = open?.Invoke(userData);
+            if (open is null ? !Directory.Exists(userData) : lease is null) return;
 
             bool found = false;
             foreach (string profilePath in Directory.EnumerateDirectories(userData))
@@ -83,7 +108,7 @@ public static class CleanupTargets
                 foreach (string cache in caches)
                 {
                     string path = Path.Combine(profilePath, cache);
-                    if (!Directory.Exists(path)) continue;
+                    if (open is null && !Directory.Exists(path)) continue;
                     add(path, $"Cache de {browser} ({profile}/{cache})", false);
                     found = true;
                 }
@@ -106,21 +131,22 @@ public static class CleanupTargets
     /// Solo las carpetas de cache de cada perfil de Firefox; el perfil completo
     /// contiene bookmarks, logins y sesiones.
     /// </summary>
-    private static void AddFirefoxCaches(string local, Action<string, string, bool> add)
+    private static void AddFirefoxCaches(string local, Action<string, string, bool> add, Func<string, IDisposable?>? open)
     {
         string profiles = Path.Combine(local, @"Mozilla\Firefox\Profiles");
         string[] caches = { "cache2", "startupCache", "thumbnails", "shader-cache", "OfflineCache" };
 
         try
         {
-            if (!Directory.Exists(profiles)) return;
+            using var lease = open?.Invoke(profiles);
+            if (open is null ? !Directory.Exists(profiles) : lease is null) return;
             foreach (string profilePath in Directory.EnumerateDirectories(profiles))
             {
                 string profile = Path.GetFileName(profilePath);
                 foreach (string cache in caches)
                 {
                     string path = Path.Combine(profilePath, cache);
-                    if (Directory.Exists(path))
+                    if (open is not null || Directory.Exists(path))
                         add(path, $"Cache de Firefox ({profile}/{cache})", false);
                 }
             }
