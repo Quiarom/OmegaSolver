@@ -15,7 +15,9 @@ public partial class App : Application
     {
         base.OnStartup(e);
 
-        if (e.Args.Length > 0)
+        bool offline = e.Args is [var option] &&
+            option.Equals("--offline", StringComparison.OrdinalIgnoreCase);
+        if (e.Args.Length > 0 && !offline)
         {
             Core.NativeMethods.AttachParentConsole();
             int code = Cli.Run(e.Args);
@@ -39,15 +41,18 @@ public partial class App : Application
 
         NativeMethods.SetTaskbarIdentity();
 
-        var window = new MainWindow();
+        var window = new MainWindow(offline ? MainWindowMode.Offline : MainWindowMode.Normal);
         MainWindow = window;
 
-        try { ProfileService.Prompt(); }
-        catch (Exception ex) { try { Log.Write("[Features] perfil: " + ex.Message); } catch { } }
-        try { PolicyGate.Apply(window); } catch { }
-        try { QuickActions.Wire(window); } catch { }
-        try { CustomButtons.Render(window); } catch { }
-        try { AutoClean.Start(); } catch { }
+        if (!offline)
+        {
+            try { ProfileService.Prompt(); }
+            catch (Exception ex) { try { Log.Write("[Features] perfil: " + ex.Message); } catch { } }
+            try { PolicyGate.Apply(window); } catch { }
+            try { QuickActions.Wire(window); } catch { }
+            try { CustomButtons.Render(window); } catch { }
+            try { AutoClean.Start(); } catch { }
+        }
 
         window.Show();
     }

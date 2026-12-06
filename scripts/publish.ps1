@@ -14,7 +14,8 @@ param(
 
 $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $PSScriptRoot
-$proj = Join-Path $root 'OmegaSolver.csproj'
+$projectDir = Join-Path $root 'src\OmegaSolver'
+$proj = Join-Path $projectDir 'OmegaSolver.csproj'
 $outDir = Join-Path $root "dist\win-x64"
 $dotnet = (Get-Command dotnet.exe -ErrorAction SilentlyContinue).Source
 if (-not $dotnet) { $dotnet = 'C:\Program Files\dotnet\dotnet.exe' }
@@ -44,7 +45,7 @@ if ($LASTEXITCODE -ne 0) { throw 'La compilacion fallo.' }
 
 if (-not $SkipTests) {
     Write-Step 'Autotest (--selftest)'
-    $built = Join-Path $root "bin\$Configuration\net10.0-windows\OmegaSolver.exe"
+    $built = Join-Path $projectDir "bin\$Configuration\net10.0-windows\OmegaSolver.exe"
     if (-not (Test-Path $built)) { throw "No se encontro el binario compilado: $built" }
     $report = Join-Path $env:TEMP 'omega-selftest.txt'
     if (Test-Path $report) { Remove-Item $report -Force }

@@ -1,0 +1,8 @@
+<Solution>
+  <Folder Name="/src/">
+    <Project Path="src/OmegaSolver/OmegaSolver.csproj" />
+  </Folder>
+  <Folder Name="/tests/">
+    <Project Path="tests/OmegaSolver.Tests/OmegaSolver.Tests.csproj" />
+  </Folder>
+</Solution>

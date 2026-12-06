@@ -76,7 +76,13 @@ public static class CleanupReportWindow
     }
 
     public static void Show(Window? owner, IEnumerable<CleanItem> items, string kind,
-        DateTime started, TimeSpan duration)
+        DateTime started, TimeSpan duration) => Show(owner, items, kind, started, duration, preview: false);
+
+    internal static void ShowPreview(Window owner, IEnumerable<CleanItem> items, string kind,
+        DateTime started, TimeSpan duration) => Show(owner, items, kind, started, duration, preview: true);
+
+    private static void Show(Window? owner, IEnumerable<CleanItem> items, string kind,
+        DateTime started, TimeSpan duration, bool preview)
     {
         try
         {
@@ -84,8 +90,8 @@ public static class CleanupReportWindow
             if (palette is null) return;
 
             var list = items?.Where(i => i is not null).ToList() ?? new List<CleanItem>();
-            string saved = Save(list, kind, started, duration);
-            if (!Settings.Load().ShowCleanupReport) return;
+            string saved = preview ? string.Empty : Save(list, kind, started, duration);
+            if (!preview && !Settings.Load().ShowCleanupReport) return;
 
             var values = new Dictionary<string, string>
             {
@@ -163,7 +169,9 @@ public static class CleanupReportWindow
             var close = ViewLoader.Find<Button>(window, "btnRepClose");
             if (close is not null) close.Click += (_, _) => { try { window.Close(); } catch { } };
             var folder = ViewLoader.Find<Button>(window, "btnRepFolder");
-            if (folder is not null)
+            if (folder is not null && preview)
+                folder.Visibility = Visibility.Collapsed;
+            else if (folder is not null)
             {
                 folder.Click += (_, _) =>
                 {
