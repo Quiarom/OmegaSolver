@@ -111,8 +111,9 @@ Q|Restaurar um ponto do sistema é mais poderoso que reverter o diário. Use o d
 
 H|Diagnóstico e modos de console
 P|O executável inclui modos de console para verificar a instalação sem abrir a interface. São úteis em suporte e em máquinas sem área de trabalho.
-I|--selftest|Verifica armazenamento, espaço, pontos de restauração, agendador, processos, diário, limpeza e hash. Grava um relatório e retorna 0 se tudo passar.
-I|--uicheck|Abre e fecha cada janela para detectar falhas de carregamento de views ou estilos.
+I|--offline|Abre a interface com apenas Manual e Extensões disponíveis, sem tarefas de inicialização.
+I|--selftest|Verifica armazenamento, espaço, pontos de restauração, agendador, processos, limpeza e hash sem gravar no registro. Grava um relatório e retorna 0 se tudo passar.
+I|--uicheck|Abre e fecha telas para detectar falhas de carregamento sem tarefas de inicialização nem gravar o relatório de limpeza.
 I|--datacheck|Verifica a contagem de strings por idioma, os temas e subpaletas e os pincéis gerados.
 I|--clean-safe e --restore-point|Executam uma limpeza segura ou criam um ponto de restauração pela linha de comando.
 Q|Os resultados também são gravados no log do app. Anexe esse arquivo ao pedir suporte.

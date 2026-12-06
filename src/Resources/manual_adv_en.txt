@@ -111,8 +111,9 @@ Q|Restoring a system point is more powerful than reverting the journal. Use the 
 
 H|Diagnostics and console modes
 P|The executable includes console modes to verify the installation without opening the UI. They are useful for support and headless machines.
-I|--selftest|Checks storage, space, restore points, scheduler, processes, journal, cleanup and hash. Writes a report and returns 0 if all pass.
-I|--uicheck|Opens and closes every window to detect view or style loading failures.
+I|--offline|Opens the GUI with only Manual and Extensions available, without startup tasks.
+I|--selftest|Checks storage, space, restore points, scheduler, processes, cleanup and hash without writing to the registry. Writes a report and returns 0 if all pass.
+I|--uicheck|Opens and closes views to detect loading failures without startup tasks or saving a cleanup report.
 I|--datacheck|Verifies string counts per language, themes and sub-palettes, and generated brushes.
 I|--clean-safe and --restore-point|Run a safe cleanup or create a restore point from the command line.
 Q|Results are also written to the app log. Attach that file when requesting support.
