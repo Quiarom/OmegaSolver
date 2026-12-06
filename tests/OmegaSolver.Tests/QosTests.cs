@@ -115,9 +115,7 @@ public class QosTests
     [Fact]
     public async Task PendingApplyRejectsOverlappingRestoreWithoutClearingItsBackup()
     {
-        string name = "OmegaSolver-QosTests-" + Guid.NewGuid().ToString("N");
-        var gate = new QosOperationGate(name);
-        var otherSession = new QosOperationGate(name);
+        var gate = new QosOperationGate();
         using var backupSaved = new ManualResetEventSlim();
         using var finishApply = new ManualResetEventSlim();
         var registry = new SimulatedRegistry { Value = 20 };
@@ -134,7 +132,7 @@ public class QosTests
         {
             Assert.True(backupSaved.Wait(TimeSpan.FromSeconds(10)));
             Assert.Equal(new QosResult(QosStatus.Partial, "Qos_Busy"),
-                otherSession.Run(true, () => revert.Restore(saved)));
+                gate.Run(true, () => revert.Restore(saved)));
         }
         finally
         {
@@ -143,8 +141,24 @@ public class QosTests
         }
 
         Assert.Equal(0, registry.Value);
-        Assert.Equal(QosStatus.Done, otherSession.Run(true, () => revert.Restore(saved)).Status);
+        Assert.Equal(QosStatus.Done, gate.Run(true, () => revert.Restore(saved)).Status);
         Assert.Equal(20, registry.Value);
+    }
+
+    [Fact]
+    public void QosGateCannotBeReservedByAnExternalNamedMutex()
+    {
+        using var mutex = new Mutex(true, @"Global\OmegaSolverV5_QosOperation", out bool created);
+        try
+        {
+            Assert.True(created);
+            QosResult result = default;
+            var worker = new Thread(() => result = OmegaState.QosGate.Run(false, () => new(QosStatus.Done)));
+            worker.Start();
+            Assert.True(worker.Join(TimeSpan.FromSeconds(10)));
+            Assert.Equal(QosStatus.Done, result.Status);
+        }
+        finally { if (created) mutex.ReleaseMutex(); }
     }
 
     [Fact]

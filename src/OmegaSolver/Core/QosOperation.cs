@@ -17,19 +17,15 @@ internal enum QosStatus { Done, Partial, Failed }
 
 internal readonly record struct QosResult(QosStatus Status, string? Detail = null);
 
-internal sealed class QosOperationGate(string name)
+internal sealed class QosOperationGate
 {
-    internal const string MachineName = @"Global\OmegaSolverV5_QosOperation";
+    private readonly object _gate = new();
 
     internal T Run<T>(Func<T> work, Func<T> busy)
     {
-        using var mutex = new Mutex(false, name);
-        bool acquired;
-        try { acquired = mutex.WaitOne(0); }
-        catch (AbandonedMutexException) { acquired = true; }
-        if (!acquired) return busy();
+        if (!Monitor.TryEnter(_gate)) return busy();
         try { return work(); }
-        finally { mutex.ReleaseMutex(); }
+        finally { Monitor.Exit(_gate); }
     }
 
     internal QosResult Run(bool restoring, Func<QosResult> work) => Run(work,

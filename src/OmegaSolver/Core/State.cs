@@ -52,7 +52,7 @@ public sealed class OmegaState
         PropertyNameCaseInsensitive = true
     };
     private static readonly object SaveGate = new();
-    internal static QosOperationGate QosGate { get; } = new(QosOperationGate.MachineName);
+    internal static QosOperationGate QosGate { get; } = new();
 
     public static string PathFile => AppPaths.ReversibleStatePath;
 
