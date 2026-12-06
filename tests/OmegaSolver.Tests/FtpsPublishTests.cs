@@ -1,0 +1,150 @@
+using System.IO;
+using System.Net;
+using System.Net.Sockets;
+using System.Text;
+using FluentFTP;
+using OmegaSolver.Modules.Share;
+using Xunit;
+
+namespace OmegaSolver.Tests;
+
+public class FtpsPublishTests
+{
+    [Fact]
+    public void RejectedReplacementRestoresOriginal()
+    {
+        using var server = new ScriptedServer(replacementFails: true);
+        using var client = server.Connect();
+        WithFile(path => Assert.Throws<IOException>(() => FtpsTransfer.UploadFile(client, "/report.pdf", path)));
+        Assert.Equal("original", Encoding.UTF8.GetString(server.Files["/report.pdf"]));
+        Assert.DoesNotContain("DELE /report.pdf", server.Commands);
+    }
+
+    private static void WithFile(Action<string> run)
+    {
+        string path = Path.GetTempFileName();
+        try
+        {
+            File.WriteAllText(path, "replacement");
+            run(path);
+        }
+        finally
+        {
+            File.Delete(path);
+        }
+    }
+
+    private sealed class ScriptedServer : IDisposable
+    {
+        private readonly TcpListener _listener = new(IPAddress.Loopback, 0);
+        private readonly Task _worker;
+        private readonly bool _replacementFails;
+        public System.Collections.Concurrent.ConcurrentDictionary<string, byte[]> Files { get; } = new();
+        public System.Collections.Concurrent.ConcurrentQueue<string> Commands { get; } = new();
+
+        public ScriptedServer(bool replacementFails = false)
+        {
+            _replacementFails = replacementFails;
+            if (replacementFails) Files["/report.pdf"] = Encoding.UTF8.GetBytes("original");
+            _listener.Start();
+            _worker = Task.Run(Serve);
+        }
+
+        public FtpClient Connect()
+        {
+            var client = FtpsTransfer.CreateClient("127.0.0.1", ((IPEndPoint)_listener.LocalEndpoint).Port,
+                new NetworkCredential("test", "test"));
+            client.Config.EncryptionMode = FtpEncryptionMode.None;
+            client.Config.CustomStream = null;
+            client.Config.DataConnectionType = FtpDataConnectionType.EPSV;
+            client.Config.ConnectTimeout = 3000;
+            client.Config.ReadTimeout = 3000;
+            client.Connect();
+            return client;
+        }
+
+        private void Serve()
+        {
+            using var socket = _listener.AcceptTcpClient();
+            socket.ReceiveTimeout = 5000;
+            using var stream = socket.GetStream();
+            using var reader = new StreamReader(stream, Encoding.UTF8);
+            using var writer = new StreamWriter(stream, new UTF8Encoding(false)) { AutoFlush = true, NewLine = "\r\n" };
+            TcpListener? data = null;
+            string? source = null;
+            writer.WriteLine("220 Test FTP");
+            try
+            {
+                while (reader.ReadLine() is { } command)
+                {
+                    Commands.Enqueue(command);
+                    var fields = command.Split(' ', 2);
+                    string path = fields.Length == 2 ? fields[1] : "";
+                    string reply;
+                    switch (fields[0])
+                    {
+                        case "USER": reply = "331 Password required."; break;
+                        case "PASS": reply = "230 Logged in."; break;
+                        case "SYST": reply = "215 UNIX Type: L8"; break;
+                        case "FEAT": reply = "211-Features\r\n SIZE\r\n UTF8\r\n211 End"; break;
+                        case "PWD": reply = "257 \"/\""; break;
+                        case "MKD": reply = "257 Created."; break;
+                        case "EPSV":
+                            data?.Stop();
+                            data = new TcpListener(IPAddress.Loopback, 0);
+                            data.Start();
+                            reply = $"229 Entering Extended Passive Mode (|||{((IPEndPoint)data.LocalEndpoint).Port}|).";
+                            break;
+                        case "STOR":
+                            writer.WriteLine("150 Opening data connection.");
+                            using (var connection = data!.AcceptTcpClient())
+                            using (var payload = new MemoryStream())
+                            {
+                                connection.ReceiveTimeout = 5000;
+                                connection.GetStream().CopyTo(payload);
+                                Files[path] = payload.ToArray();
+                            }
+                            reply = "226 Transfer complete.";
+                            break;
+                        case "SIZE":
+                            reply = Files.TryGetValue(path, out var size) ? $"213 {size.Length}" : "550 Not found.";
+                            break;
+                        case "RNFR":
+                            source = path;
+                            reply = "350 Ready.";
+                            break;
+                        case "RNTO":
+                            if (Files.ContainsKey(path)) reply = "550 File exists.";
+                            else if (_replacementFails && path == "/report.pdf" && source!.EndsWith(".part", StringComparison.Ordinal))
+                                reply = "550 Test refused publication.";
+                            else
+                            {
+                                Files.TryRemove(source!, out var bytes);
+                                Files[path] = bytes!;
+                                reply = "250 Rename successful.";
+                            }
+                            source = null;
+                            break;
+                        case "DELE":
+                            Files.TryRemove(path, out _);
+                            reply = "250 Deleted.";
+                            break;
+                        case "QUIT": writer.WriteLine("221 Goodbye."); return;
+                        default: reply = "200 OK."; break;
+                    }
+                    writer.WriteLine(reply);
+                }
+            }
+            finally
+            {
+                data?.Stop();
+            }
+        }
+
+        public void Dispose()
+        {
+            _listener.Stop();
+            _worker.GetAwaiter().GetResult();
+        }
+    }
+}

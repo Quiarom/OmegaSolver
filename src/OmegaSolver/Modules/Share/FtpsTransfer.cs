@@ -25,7 +25,7 @@ internal static class FtpsTransfer
     internal static void UploadFile(FtpClient client, string remotePath, string localFile)
     {
         long sourceLength = new FileInfo(localFile).Length;
-        string stagedPath = remotePath[..(remotePath.LastIndexOf('/') + 1)] + $".omega-{Guid.NewGuid():N}.part";
+        string stagedPath = SiblingPath(remotePath, "part");
         bool deleteStagedOnFailure = true;
         try
         {
@@ -44,30 +44,67 @@ internal static class FtpsTransfer
             catch (FtpCommandException ex) when (IsRenameOverRefusal(client, ex))
             {
                 deleteStagedOnFailure = false;
-                try
-                {
-                    client.DeleteFile(remotePath);
-                    client.Rename(stagedPath, remotePath);
-                }
-                catch (Exception fallbackError) when (fallbackError is FtpException or AuthenticationException or IOException or SocketException)
-                {
-                    throw new IOException(
-                        $"No se pudo confirmar el reemplazo de {remotePath}. Revisa el destino o el temporal completo {stagedPath}.",
-                        fallbackError);
-                }
+                ReplaceWithBackup(client, stagedPath, remotePath);
             }
             deleteStagedOnFailure = false;
         }
         finally
         {
-            if (deleteStagedOnFailure)
+            if (deleteStagedOnFailure) TryDelete(client, stagedPath);
+        }
+    }
+
+    private static void ReplaceWithBackup(FtpClient client, string stagedPath, string remotePath)
+    {
+        string backupPath = SiblingPath(remotePath, "bak");
+        try
+        {
+            client.Rename(remotePath, backupPath);
+        }
+        catch (Exception ex) when (IsTransferFailure(ex))
+        {
+            throw ReplacementFailure(remotePath, backupPath, stagedPath, ex);
+        }
+
+        try
+        {
+            client.Rename(stagedPath, remotePath);
+        }
+        catch (FtpCommandException ex)
+        {
+            try
             {
-                try { client.DeleteFile(stagedPath); }
-                catch (Exception ex) when (ex is FtpException or AuthenticationException or IOException or SocketException)
-                {
-                    Log.Write($"No se pudo eliminar el archivo temporal FTPS {stagedPath}: {ex.Message}");
-                }
+                client.Rename(backupPath, remotePath);
             }
+            catch (Exception restoreError) when (IsTransferFailure(restoreError))
+            {
+                throw ReplacementFailure(remotePath, backupPath, stagedPath, new AggregateException(ex, restoreError));
+            }
+            throw new IOException($"No se pudo reemplazar {remotePath}. Se restauró el original; la subida completa quedó en {stagedPath}.", ex);
+        }
+        catch (Exception ex) when (IsTransferFailure(ex))
+        {
+            throw ReplacementFailure(remotePath, backupPath, stagedPath, ex);
+        }
+
+        TryDelete(client, backupPath);
+    }
+
+    private static IOException ReplacementFailure(string remotePath, string backupPath, string stagedPath, Exception error) =>
+        new($"No se pudo confirmar el reemplazo de {remotePath}. Revisa el destino, la copia original {backupPath} y la subida completa {stagedPath}.", error);
+
+    private static string SiblingPath(string remotePath, string extension) =>
+        remotePath[..(remotePath.LastIndexOf('/') + 1)] + $".omega-{Guid.NewGuid():N}.{extension}";
+
+    private static bool IsTransferFailure(Exception ex) =>
+        ex is FtpException or AuthenticationException or IOException or SocketException;
+
+    private static void TryDelete(FtpClient client, string path)
+    {
+        try { client.DeleteFile(path); }
+        catch (Exception ex) when (IsTransferFailure(ex))
+        {
+            Log.Write($"No se pudo eliminar el archivo temporal FTPS {path}: {ex.Message}");
         }
     }
 
