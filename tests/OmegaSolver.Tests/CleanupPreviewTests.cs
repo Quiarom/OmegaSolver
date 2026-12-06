@@ -121,7 +121,7 @@ public class CleanupPreviewTests
 
         var result = await CleanupOps.ApplyOneClickPreviewAsync(plan,
             () => calls.Add("stop"),
-            () => { calls.Add("prefetch"); return Task.FromResult(true); },
+            () => { calls.Add("prefetch"); return Task.FromResult<(bool, CleanItem?)>((true, null)); },
             () => { calls.Add("dns"); return false; },
             () => { calls.Add("bin"); return true; },
             () => calls.Add("restore"));
@@ -129,6 +129,27 @@ public class CleanupPreviewTests
         Assert.Equal(new[] { "stop", "prefetch", "dns", "bin", "restore" }, calls);
         Assert.Equal("CleanupPreview_StepDns", Assert.Single(result.FailedSteps));
         Assert.Equal(0, result.Files.Deleted);
+    }
+
+    [Fact]
+    public async Task OneClickApplyReportPersistsOnlySuccessfulDeletions()
+    {
+        using var fixture = new Fixture();
+        string removed = fixture.Write(@"cache\removed.bin");
+        string changed = fixture.Write(@"other\changed.bin");
+        var plan = CleanupEngine.AnalyzeLocal([fixture.Target], CancellationToken.None);
+        File.AppendAllText(changed, "changed");
+
+        var result = await CleanupOps.ApplyOneClickPreviewAsync(plan,
+            () => { }, () => Task.FromResult<(bool, CleanItem?)>((true, null)), () => true, () => false, () => { });
+        string report = CleanupReportWindow.Save(result.Report, "One click", DateTime.Now, TimeSpan.Zero,
+            Path.Combine(fixture.Root, "reports"));
+        using var json = System.Text.Json.JsonDocument.Parse(File.ReadAllText(report));
+
+        Assert.Equal(1, json.RootElement.GetProperty("TotalFiles").GetInt32());
+        var row = Assert.Single(json.RootElement.GetProperty("Items").EnumerateArray());
+        Assert.Equal(Path.GetDirectoryName(removed), row.GetProperty("Path").GetString());
+        Assert.True(File.Exists(changed));
     }
 
     [Fact]

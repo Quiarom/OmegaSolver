@@ -8,6 +8,8 @@ using OmegaSolver.Modules.Cleanup;
 namespace OmegaSolver.Modules.Toolbox;
 
 public sealed record CleanItem(string? Path, int Files, double MB, int? EventLogs = null, bool RecycleBin = false);
+internal sealed record OneClickCleanupResult(CleanupApplyResult Files, IReadOnlyList<string> FailedSteps,
+    IReadOnlyList<CleanItem> Report);
 
 /// <summary>Limpieza: temporales, profunda, logs, 1-clic, controladores y archivos bloqueados.</summary>
 public static class CleanupOps
@@ -350,7 +352,7 @@ public static class CleanupOps
 
     // ---------- Limpieza en 1 clic ----------
 
-    internal static Task<(CleanupApplyResult Files, IReadOnlyList<string> FailedSteps)> ApplyOneClickPreviewAsync(
+    internal static Task<OneClickCleanupResult> ApplyOneClickPreviewAsync(
         CleanupPlan plan) => Task.Run(async () =>
     {
         string[] services = ["wuauserv", "bits", "cryptsvc", "appidsvc"];
@@ -367,12 +369,14 @@ public static class CleanupOps
         });
     });
 
-    internal static async Task<(CleanupApplyResult Files, IReadOnlyList<string> FailedSteps)> ApplyOneClickPreviewAsync(
-        CleanupPlan plan, Action stopServices, Func<Task<bool>> cleanPrefetch, Func<bool> flushDns,
+    internal static async Task<OneClickCleanupResult> ApplyOneClickPreviewAsync(
+        CleanupPlan plan, Action stopServices, Func<Task<(bool Completed, CleanItem? Item)>> cleanPrefetch, Func<bool> flushDns,
         Func<bool> emptyRecycleBin, Action restoreServices)
     {
         var failed = new List<string>();
         CleanupApplyResult standard;
+        CleanItem? prefetch;
+        bool emptied;
         try
         {
             stopServices();
@@ -380,9 +384,12 @@ public static class CleanupOps
             {
                 Files = plan.Files.Where(file => !file.Target.IsCustom).ToArray()
             });
-            if (!await cleanPrefetch()) failed.Add("CleanupPreview_StepPrefetch");
+            var prefetchResult = await cleanPrefetch();
+            prefetch = prefetchResult.Item;
+            if (!prefetchResult.Completed) failed.Add("CleanupPreview_StepPrefetch");
             if (!flushDns()) failed.Add("CleanupPreview_StepDns");
-            if (!emptyRecycleBin()) failed.Add("CleanupPreview_StepBin");
+            emptied = emptyRecycleBin();
+            if (!emptied) failed.Add("CleanupPreview_StepBin");
         }
         finally
         {
@@ -392,19 +399,26 @@ public static class CleanupOps
         {
             Files = plan.Files.Where(file => file.Target.IsCustom).ToArray()
         });
-        return (new CleanupApplyResult(standard.Deleted + custom.Deleted,
-            standard.Skipped.Concat(custom.Skipped).ToArray()), failed.AsReadOnly());
+        var files = new CleanupApplyResult(standard.Locations.Concat(custom.Locations).ToArray(),
+            standard.Skipped.Concat(custom.Skipped).ToArray());
+        var report = files.Locations.GroupBy(item => item.Directory, StringComparer.OrdinalIgnoreCase)
+            .Select(group => new CleanItem(group.Key, group.Sum(item => item.Count),
+                Math.Round(group.Sum(item => item.Bytes) / 1048576d, 2))).ToList();
+        if (prefetch is not null) report.Add(prefetch);
+        if (emptied) report.Add(new(null, 0, 0, RecycleBin: true));
+        return new(files, failed.AsReadOnly(), report.AsReadOnly());
     }
 
-    private static async Task<bool> CleanPrefetchAsync()
+    private static async Task<(bool Completed, CleanItem? Item)> CleanPrefetchAsync()
     {
         string path = Path.Combine(WinDir, "Prefetch");
         using var lease = CleanupPreviewAccess.LockDirectory(path, out string reason);
-        if (lease is null) return reason == "CleanupPreview_OmitMissing";
+        if (lease is null) return (reason == "CleanupPreview_OmitMissing", null);
 
         SystemTools.TakeOwnership(path);
         var result = await CleanupEngine.RunAsync([new CleanupTarget(path, path, false)], null, CancellationToken.None);
-        return result.Errors.Count == 0 && result.FilesSkipped == 0;
+        return (result.Errors.Count == 0 && result.FilesSkipped == 0,
+            new CleanItem(path, result.FilesDeleted, Math.Round(result.BytesFreed / 1048576d, 2)));
     }
 
     // ---------- Rutas personalizadas ----------

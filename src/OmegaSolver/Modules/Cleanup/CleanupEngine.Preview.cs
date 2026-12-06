@@ -8,7 +8,11 @@ internal sealed record CleanupCandidate(CleanupTarget Target, string Path, Clean
     CleanupPreviewAccess.DirectoryIdentity DirectoryIdentity);
 internal sealed record CleanupExclusion(string Path, string Reason);
 internal sealed record CleanupPlan(IReadOnlyList<CleanupCandidate> Files, IReadOnlyList<CleanupExclusion> Exclusions);
-internal sealed record CleanupApplyResult(int Deleted, IReadOnlyList<CleanupExclusion> Skipped);
+internal sealed record CleanupDeletion(string Directory, int Count, long Bytes);
+internal sealed record CleanupApplyResult(IReadOnlyList<CleanupDeletion> Locations, IReadOnlyList<CleanupExclusion> Skipped)
+{
+    internal int Deleted => Locations.Sum(location => location.Count);
+}
 
 public static partial class CleanupEngine
 {
@@ -122,7 +126,7 @@ public static partial class CleanupEngine
     internal static Task<CleanupApplyResult> ApplyPreviewAsync(CleanupPlan plan) => Task.Run(() =>
     {
         var skipped = new List<CleanupExclusion>();
-        int deleted = 0;
+        var locations = new List<CleanupDeletion>();
         foreach (var group in plan.Files.GroupBy(file => (file.Target, Directory: Path.GetDirectoryName(file.Path)!)))
         {
             var (target, directory) = group.Key;
@@ -132,6 +136,8 @@ public static partial class CleanupEngine
                 (!target.IsCustom || CleanupTargets.IsSafeCustomPath(target.Path));
             CleanupPreviewAccess.DirectoryIdentity directoryIdentity = default;
             bool verifiedDirectory = validTarget && lease!.TryReadIdentity(out directoryIdentity);
+            int deleted = 0;
+            long bytes = 0;
             foreach (var candidate in group)
             {
                 if (!validTarget || IsPreviewProtected(candidate.Path, target))
@@ -151,11 +157,16 @@ public static partial class CleanupEngine
                     skipped.Add(new(candidate.Path, reason));
                 else if (identity != candidate.Identity)
                     skipped.Add(new(candidate.Path, "CleanupPreview_OmitChanged"));
-                else if (CleanupPreviewAccess.DeleteFile(handle)) deleted++;
+                else if (CleanupPreviewAccess.DeleteFile(handle))
+                {
+                    deleted++;
+                    bytes += identity.Length;
+                }
                 else skipped.Add(new(candidate.Path, "CleanupPreview_OmitDelete"));
             }
+            if (deleted > 0) locations.Add(new(directory, deleted, bytes));
         }
-        return new CleanupApplyResult(deleted, skipped.AsReadOnly());
+        return new CleanupApplyResult(locations.AsReadOnly(), skipped.AsReadOnly());
     });
 
     private static bool IsPreviewProtected(string path, CleanupTarget target) =>

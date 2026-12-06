@@ -10,7 +10,7 @@ namespace OmegaSolver.Modules.Cleanup;
 internal sealed class CleanupPreviewWindow : Window
 {
     private readonly Func<CancellationToken, Task<CleanupPlan>> _analyze;
-    private readonly Func<CleanupPlan, Task<(CleanupApplyResult Files, IReadOnlyList<string> FailedSteps)>> _apply;
+    private readonly Func<CleanupPlan, Task<OneClickCleanupResult>> _apply;
     private readonly TabControl _tabs = new();
     private readonly DataGrid _candidates = CreateGrid("CleanupPreview_SizeColumn");
     private readonly DataGrid _exclusions = CreateGrid("CleanupPreview_ReasonColumn");
@@ -25,7 +25,7 @@ internal sealed class CleanupPreviewWindow : Window
     private bool _applying;
 
     internal CleanupPreviewWindow(Window owner, Func<CancellationToken, Task<CleanupPlan>> analyze,
-        Func<CleanupPlan, Task<(CleanupApplyResult Files, IReadOnlyList<string> FailedSteps)>>? apply = null)
+        Func<CleanupPlan, Task<OneClickCleanupResult>>? apply = null)
     {
         Owner = owner;
         _analyze = analyze;
@@ -124,11 +124,14 @@ internal sealed class CleanupPreviewWindow : Window
             Ready(false);
             _closeButton.IsEnabled = false;
             _status.Text = Loc.Get("CleanupPreview_Applying");
-            var (result, failedSteps) = await _apply(plan);
+            DateTime started = DateTime.Now;
+            var (result, failedSteps, report) = await _apply(plan);
             DisplayOmissions(result.Skipped);
             ShowDescribedSteps(failedSteps);
             _tabs.SelectedItem = failedSteps.Count > 0 ? _described : _omissions;
             _status.Text = Loc.Get("CleanupPreview_Result", result.Deleted, result.Skipped.Count);
+            CleanupOps.WriteReport(report);
+            CleanupReportWindow.Show(this, report, Loc.Get("Task_FullClean_Title"), started, DateTime.Now - started);
         }
         catch (Exception ex) { _status.Text = Loc.Get("CleanupPreview_Error", ex.Message); }
         finally
