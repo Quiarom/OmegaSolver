@@ -177,7 +177,7 @@ internal static class FtpsTransfer
     private static string NormalizeSegment(string segment)
     {
         string normalized = segment.TrimEnd(' ');
-        if (string.IsNullOrWhiteSpace(normalized) || normalized.TrimEnd() is "." or ".." ||
+        if (string.IsNullOrWhiteSpace(normalized) || normalized.TrimEnd() != normalized || normalized is "." or ".." ||
             segment.Contains('/') || segment.Contains('\\') || segment.Any(char.IsControl))
             throw new IOException("La ruta FTPS contiene un segmento no válido.");
         return normalized;

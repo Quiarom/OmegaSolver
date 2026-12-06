@@ -91,6 +91,21 @@ public class FtpsPublishTests
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
+    public void NonAsciiTrailingWhitespaceCannotRedirectUpload(bool uploadOnly)
+    {
+        using var server = new ScriptedServer(uploadOnly: uploadOnly);
+        server.Files["/report.pdf"] = Encoding.UTF8.GetBytes("original");
+        server.Files["/report.pdf\u00A0"] = Encoding.UTF8.GetBytes("literal");
+        using var client = server.Connect();
+        WithFile(local => Assert.Throws<IOException>(() => FtpsTransfer.UploadFile(client, "/report.pdf\u00A0", local)));
+        Assert.Equal("original", Encoding.UTF8.GetString(server.Files["/report.pdf"]));
+        Assert.Equal("literal", Encoding.UTF8.GetString(server.Files["/report.pdf\u00A0"]));
+        Assert.DoesNotContain(server.Commands, command => command.StartsWith("STOR ", StringComparison.Ordinal));
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
     public void TrailingSpacesAreTrimmedBeforeDirectoryCreationAndUpload(bool createBaseDirectory)
     {
         using var server = new ScriptedServer(uploadOnly: true);
