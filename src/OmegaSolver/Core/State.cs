@@ -2,6 +2,7 @@ using System.Globalization;
 using System.IO;
 using System.Text;
 using System.Text.Json;
+using System.Text.Json.Serialization;
 
 namespace OmegaSolver.Core;
 
@@ -20,7 +21,8 @@ public sealed class FastStartupState
 
 public sealed class QosState
 {
-    internal bool BackupUnreadable { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public bool BackupUnreadable { get; init; }
     public string RegistryPath { get; set; } = @"HKLM:\SOFTWARE\Policies\Microsoft\Windows\Psched";
     public bool? OriginalValueCaptured { get; set; }
     public bool OriginalValueExists { get; set; }
@@ -82,18 +84,19 @@ public sealed class OmegaState
         return new OmegaState { QoS = new QosState { BackupUnreadable = true } };
     }
 
-    public void Save()
+    public void Save() => Save(PathFile);
+
+    internal void Save(string path)
     {
         try
         {
-            QosGate.Run(() =>
+            lock (SaveGate)
             {
-                var saved = Load().QoS;
-                if (saved.BackupUnreadable) throw new IOException("No se pudo leer el respaldo de QoS.");
-                QoS = saved;
-                SaveState(PathFile);
-                return true;
-            }, () => throw new IOException("Ya hay una operación de QoS en curso."));
+                var saved = Load(path).QoS;
+                if (!saved.BackupUnreadable || QoS.OriginalValueCaptured != true)
+                    QoS = saved;
+                SaveState(path);
+            }
         }
         catch (Exception ex)
         {

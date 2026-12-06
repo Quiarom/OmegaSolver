@@ -161,6 +161,30 @@ public class QosTests
         finally { if (created) mutex.ReleaseMutex(); }
     }
 
+    public void UnreadableQosDoesNotPreventSavingUnrelatedBackups()
+    {
+        using var fixture = new StateFixture();
+        File.WriteAllText(fixture.Path, "{");
+        var state = OmegaState.Load(fixture.Path);
+        state.PowerPlan.OriginalSchemeGuid = "new-power-backup";
+        state.Services["bits"] = "Running";
+
+        state.Save(fixture.Path);
+
+        var persisted = OmegaState.Load(fixture.Path);
+        Assert.Equal("new-power-backup", persisted.PowerPlan.OriginalSchemeGuid);
+        Assert.Equal("Running", persisted.Services["bits"]);
+        Assert.True(persisted.QoS.BackupUnreadable);
+    }
+
+    [Fact]
+    private sealed class StateFixture : IDisposable
+    {
+        private readonly DirectoryInfo _directory = Directory.CreateTempSubdirectory("omegasolver-qos-");
+        internal string Path => System.IO.Path.Combine(_directory.FullName, "reversible-state.json");
+        public void Dispose() => _directory.Delete(recursive: true);
+    }
+
     [Fact]
     public void CompletedRestoreKeepsOriginalDwordForOlderRelease()
     {
