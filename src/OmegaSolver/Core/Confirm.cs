@@ -19,16 +19,17 @@ public static class Confirm
         catch { return false; }
     }
 
-    public static bool HeavyAction(string title, string message)
+    public static bool HeavyAction(string title, string message, Window? owner = null)
     {
+        owner ??= Ui.Main;
         try
         {
             if (!Settings.Load().ConfirmRisky) return true;
             if (!Settings.Load().RestorePointBeforeClean)
             {
-                var plain = Ui.Main is null
+                var plain = owner is null
                     ? MessageBox.Show(message, title, MessageBoxButton.YesNo, MessageBoxImage.Warning)
-                    : MessageBox.Show(Ui.Main, message, title, MessageBoxButton.YesNo, MessageBoxImage.Warning);
+                    : MessageBox.Show(owner, message, title, MessageBoxButton.YesNo, MessageBoxImage.Warning);
                 return plain == MessageBoxResult.Yes;
             }
         }
@@ -41,7 +42,6 @@ public static class Confirm
             _ => "\n\n--- RECOMENDACION DE SEGURIDAD ---\nEsta operacion elimina datos de forma agresiva.\n\nSe recomienda crear un punto de restauracion ANTES de continuar.\n\n[Sí] = Crear punto de restauracion y continuar\n[No] = Continuar sin punto de restauracion\n[Cancelar] = Abortar operacion"
         };
 
-        var owner = Ui.Main;
         var result = owner is null
             ? MessageBox.Show(message + extra, title, MessageBoxButton.YesNoCancel, MessageBoxImage.Warning)
             : MessageBox.Show(owner, message + extra, title, MessageBoxButton.YesNoCancel, MessageBoxImage.Warning);

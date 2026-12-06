@@ -114,13 +114,16 @@ internal sealed class CleanupPreviewWindow : Window
     private async Task ApplyAsync()
     {
         if (_plan is not { } plan) return;
-        _plan = null;
-        _applying = true;
-        Ready(false);
-        _closeButton.IsEnabled = false;
-        _status.Text = Loc.Get("CleanupPreview_Applying");
         try
         {
+            if (!Confirm.HeavyAction(Loc.Get("Confirm_FullClean_Title"), Loc.Get("Confirm_FullClean_Message"), this))
+                return;
+
+            _plan = null;
+            _applying = true;
+            Ready(false);
+            _closeButton.IsEnabled = false;
+            _status.Text = Loc.Get("CleanupPreview_Applying");
             var (result, failedSteps) = await _apply(plan);
             DisplayOmissions(result.Skipped);
             ShowDescribedSteps(failedSteps);
