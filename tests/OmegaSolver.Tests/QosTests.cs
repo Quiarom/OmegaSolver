@@ -39,6 +39,24 @@ public class QosTests
     }
 
     [Fact]
+    public void ApplyWithPreexistingZeroKeepsItForOlderReleaseWithoutWritingRegistry()
+    {
+        var registry = new SimulatedRegistry { Value = 0 };
+        var saved = new QosState();
+        int saves = 0;
+        var operation = new QosOperation(registry, next => { saved = next; saves++; }, _ => { });
+
+        Assert.Equal(QosStatus.Done, operation.Apply(saved).Status);
+        Assert.False(saved.OriginalValueCaptured);
+        Assert.True(saved.OriginalValueExists);
+        Assert.Equal(0, saved.OriginalValue);
+        Assert.Equal(QosStatus.Done, operation.Apply(saved).Status);
+        Assert.Equal(QosStatus.Done, operation.Restore(saved).Status);
+        Assert.Equal(1, saves);
+        Assert.Equal(0, registry.Writes);
+    }
+
+    [Fact]
     public void UnreadablePreviousValueDoesNotSaveOrWrite()
     {
         var registry = new SimulatedRegistry { ReadError = new UnauthorizedAccessException() };

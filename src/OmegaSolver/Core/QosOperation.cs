@@ -43,14 +43,15 @@ internal sealed class QosOperation(IQosRegistry registry, Action<QosState> persi
             return new(QosStatus.Failed, "Qos_Unreadable");
         }
 
-        if (before == 0) return new(QosStatus.Done, "Qos_AlreadyApplied");
-        if (!saved.HasBackup)
+        bool alreadyApplied = before == 0;
+        bool preservesExistingZero = alreadyApplied && saved.OriginalValueExists && saved.OriginalValue == 0;
+        if (!saved.HasBackup && !preservesExistingZero)
         {
             try
             {
                 persist(new QosState
                 {
-                    OriginalValueCaptured = true,
+                    OriginalValueCaptured = !alreadyApplied,
                     OriginalValueExists = before.HasValue,
                     OriginalValue = before
                 });
@@ -61,6 +62,8 @@ internal sealed class QosOperation(IQosRegistry registry, Action<QosState> persi
                 return new(QosStatus.Failed, "Qos_SaveFailed");
             }
         }
+
+        if (alreadyApplied) return new(QosStatus.Done, "Qos_AlreadyApplied");
 
         try { registry.Write(0); }
         catch (Exception ex) when (IsAccessError(ex))
