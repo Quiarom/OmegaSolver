@@ -148,6 +148,21 @@ public class QosTests
     }
 
     [Fact]
+    public void CompletedRestoreKeepsOriginalDwordForOlderRelease()
+    {
+        var saved = new QosState { OriginalValueCaptured = true, OriginalValueExists = true, OriginalValue = 20 };
+        QosState? persisted = null;
+        var registry = new SimulatedRegistry { Value = 0 };
+        var operation = new QosOperation(registry, state => persisted = state, _ => { });
+
+        Assert.Equal(QosStatus.Done, operation.Restore(saved).Status);
+        Assert.NotNull(persisted);
+        Assert.False(persisted.OriginalValueCaptured);
+        Assert.True(persisted.OriginalValueExists);
+        Assert.Equal(20, persisted.OriginalValue);
+    }
+
+    [Fact]
     public void InterruptedSharedSavePreservesQosBackupForRestart()
     {
         var directory = Directory.CreateTempSubdirectory("omegasolver-qos-");

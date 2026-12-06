@@ -103,7 +103,15 @@ internal sealed class QosOperation(IQosRegistry registry, Action<QosState> persi
             return new(QosStatus.Partial, "Qos_RestoreFailed");
         }
 
-        try { persist(new QosState { OriginalValueCaptured = false }); }
+        try
+        {
+            persist(new QosState
+            {
+                OriginalValueCaptured = false,
+                OriginalValueExists = saved.OriginalValueExists,
+                OriginalValue = saved.OriginalValue
+            });
+        }
         catch (Exception ex) when (IsAccessError(ex))
         {
             log(ex);
