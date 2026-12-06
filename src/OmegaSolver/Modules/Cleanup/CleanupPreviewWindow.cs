@@ -13,7 +13,7 @@ internal sealed class CleanupPreviewWindow : Window
     private readonly Func<CleanupPlan, Task<OneClickCleanupResult>> _apply;
     private readonly TabControl _tabs = new();
     private readonly DataGrid _candidates = CreateGrid("CleanupPreview_SizeColumn");
-    private readonly DataGrid _exclusions = CreateGrid("CleanupPreview_ReasonColumn");
+    private readonly DataGrid _exclusions = CreateGrid("CleanupPreview_ReasonColumn", wrapDetails: true);
     private readonly TabItem _omissions = new();
     private readonly TabItem _described = new() { Header = Loc.Get("CleanupPreview_Described") };
     private readonly TextBlock _status = Line("CleanupPreview_Initial");
@@ -187,7 +187,7 @@ internal sealed class CleanupPreviewWindow : Window
         return view;
     }
 
-    private static DataGrid CreateGrid(string details)
+    private static DataGrid CreateGrid(string details, bool wrapDetails = false)
     {
         var grid = new DataGrid
         {
@@ -200,10 +200,30 @@ internal sealed class CleanupPreviewWindow : Window
         groupHeader.SetValue(TextBlock.FontWeightProperty, FontWeights.SemiBold);
         groupHeader.SetValue(TextBlock.MarginProperty, new Thickness(5));
         grid.GroupStyle.Add(new GroupStyle { HeaderTemplate = new DataTemplate { VisualTree = groupHeader } });
-        grid.Columns.Add(new DataGridTextColumn { Header = Loc.Get("CleanupPreview_PathColumn"),
-            Binding = new Binding(nameof(Row.Name)), Width = new DataGridLength(3, DataGridLengthUnitType.Star) });
-        grid.Columns.Add(new DataGridTextColumn { Header = Loc.Get(details),
-            Binding = new Binding(nameof(Row.Detail)), Width = new DataGridLength(2, DataGridLengthUnitType.Star) });
+        var name = new DataGridTextColumn { Header = Loc.Get("CleanupPreview_PathColumn"), Binding = new Binding(nameof(Row.Name)) };
+        var detail = new DataGridTextColumn { Header = Loc.Get(details), Binding = new Binding(nameof(Row.Detail)) };
+        if (wrapDetails)
+        {
+            var wrap = new Style(typeof(TextBlock), DataGridTextColumn.DefaultElementStyle);
+            wrap.Setters.Add(new Setter(TextBlock.TextWrappingProperty, TextWrapping.Wrap));
+            name.ElementStyle = wrap;
+            detail.ElementStyle = wrap;
+            grid.CanUserResizeColumns = false;
+            grid.SizeChanged += (_, e) =>
+            {
+                double width = Math.Max(0, e.NewSize.Width - grid.BorderThickness.Left -
+                    grid.BorderThickness.Right - SystemParameters.VerticalScrollBarWidth);
+                name.Width = new DataGridLength(width * 0.45);
+                detail.Width = new DataGridLength(width * 0.55);
+            };
+        }
+        else
+        {
+            name.Width = new DataGridLength(3, DataGridLengthUnitType.Star);
+            detail.Width = new DataGridLength(2, DataGridLengthUnitType.Star);
+        }
+        grid.Columns.Add(name);
+        grid.Columns.Add(detail);
         return grid;
     }
 
