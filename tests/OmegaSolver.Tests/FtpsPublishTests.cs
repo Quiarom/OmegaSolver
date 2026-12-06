@@ -3,6 +3,7 @@ using System.Net;
 using System.Net.Sockets;
 using System.Text;
 using FluentFTP;
+using FluentFTP.Exceptions;
 using OmegaSolver.Modules.Share;
 using Xunit;
 
@@ -18,6 +19,26 @@ public class FtpsPublishTests
         WithFile(path => Assert.Throws<IOException>(() => FtpsTransfer.UploadFile(client, "/report.pdf", path)));
         Assert.Equal("original", Encoding.UTF8.GetString(server.Files["/report.pdf"]));
         Assert.DoesNotContain("DELE /report.pdf", server.Commands);
+    }
+
+    [Fact]
+    public void UploadOnlyServerReceivesFinalName()
+    {
+        using var server = new ScriptedServer(uploadOnly: true);
+        using var client = server.Connect();
+        WithFile(path => FtpsTransfer.UploadFile(client, "/new.pdf", path));
+        Assert.Equal("replacement", Encoding.UTF8.GetString(server.Files["/new.pdf"]));
+        Assert.Single(server.Files);
+    }
+
+    [Fact]
+    public void DestinationPermissionDenialDoesNotTriggerDirectUpload()
+    {
+        using var server = new ScriptedServer(destinationDenied: true);
+        using var client = server.Connect();
+        WithFile(path => Assert.Throws<FtpCommandException>(() => FtpsTransfer.UploadFile(client, "/report.pdf", path)));
+        Assert.Equal("original", Encoding.UTF8.GetString(server.Files["/report.pdf"]));
+        Assert.DoesNotContain("STOR /report.pdf", server.Commands);
     }
 
     private static void WithFile(Action<string> run)
@@ -39,13 +60,17 @@ public class FtpsPublishTests
         private readonly TcpListener _listener = new(IPAddress.Loopback, 0);
         private readonly Task _worker;
         private readonly bool _replacementFails;
+        private readonly bool _uploadOnly;
+        private readonly bool _destinationDenied;
         public System.Collections.Concurrent.ConcurrentDictionary<string, byte[]> Files { get; } = new();
         public System.Collections.Concurrent.ConcurrentQueue<string> Commands { get; } = new();
 
-        public ScriptedServer(bool replacementFails = false)
+        public ScriptedServer(bool replacementFails = false, bool uploadOnly = false, bool destinationDenied = false)
         {
             _replacementFails = replacementFails;
-            if (replacementFails) Files["/report.pdf"] = Encoding.UTF8.GetBytes("original");
+            _uploadOnly = uploadOnly;
+            _destinationDenied = destinationDenied;
+            if (replacementFails || destinationDenied) Files["/report.pdf"] = Encoding.UTF8.GetBytes("original");
             _listener.Start();
             _worker = Task.Run(Serve);
         }
@@ -110,11 +135,12 @@ public class FtpsPublishTests
                             reply = Files.TryGetValue(path, out var size) ? $"213 {size.Length}" : "550 Not found.";
                             break;
                         case "RNFR":
-                            source = path;
-                            reply = "350 Ready.";
+                            source = _uploadOnly ? null : path;
+                            reply = _uploadOnly ? "550 Permission denied." : "350 Ready.";
                             break;
                         case "RNTO":
-                            if (Files.ContainsKey(path)) reply = "550 File exists.";
+                            if (_destinationDenied) reply = "550 Permission denied.";
+                            else if (Files.ContainsKey(path)) reply = "550 File exists.";
                             else if (_replacementFails && path == "/report.pdf" && source!.EndsWith(".part", StringComparison.Ordinal))
                                 reply = "550 Test refused publication.";
                             else

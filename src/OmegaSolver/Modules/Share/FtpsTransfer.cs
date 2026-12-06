@@ -29,13 +29,7 @@ internal static class FtpsTransfer
         bool deleteStagedOnFailure = true;
         try
         {
-            if (client.UploadFile(localFile, stagedPath, FtpRemoteExists.NoCheck) != FtpStatus.Success ||
-                client.LastReply.Code is not ("226" or "250"))
-                throw new IOException("El servidor no confirmó la subida del archivo.");
-
-            long remoteLength = client.GetFileSize(stagedPath);
-            if (remoteLength >= 0 && remoteLength != sourceLength)
-                throw new IOException("No se pudo verificar que el archivo remoto esté completo.");
+            UploadVerified(client, localFile, stagedPath, sourceLength);
 
             try
             {
@@ -46,6 +40,19 @@ internal static class FtpsTransfer
                 deleteStagedOnFailure = false;
                 ReplaceWithBackup(client, stagedPath, remotePath);
             }
+            catch (FtpCommandException ex) when (IsRenameSourceDenied(client, ex))
+            {
+                Log.Write($"FTPS: el servidor no permite renombrar el temporal. Se subirá directamente a {remotePath} sin reemplazo seguro.");
+                try
+                {
+                    UploadVerified(client, localFile, remotePath, sourceLength);
+                }
+                catch (Exception uploadError) when (IsTransferFailure(uploadError))
+                {
+                    throw new IOException($"Falló la subida directa a {remotePath}. El destino puede haber quedado incompleto.", uploadError);
+                }
+                return;
+            }
             deleteStagedOnFailure = false;
         }
         finally
@@ -53,6 +60,25 @@ internal static class FtpsTransfer
             if (deleteStagedOnFailure) TryDelete(client, stagedPath);
         }
     }
+
+    private static void UploadVerified(FtpClient client, string localFile, string path, long sourceLength)
+    {
+        if (client.UploadFile(localFile, path, FtpRemoteExists.NoCheck) != FtpStatus.Success ||
+            client.LastReply.Code is not ("226" or "250"))
+            throw new IOException("El servidor no confirmó la subida del archivo.");
+
+        long remoteLength = client.GetFileSize(path);
+        if (remoteLength >= 0 && remoteLength != sourceLength)
+            throw new IOException("No se pudo verificar que el archivo remoto esté completo.");
+    }
+
+    private static bool IsRenameSourceDenied(FtpClient client, FtpCommandException exception) =>
+        client.LastReplies is { Count: >= 2 } replies && replies[1].Code != "350" &&
+        (exception.CompletionCode is "500" or "502" or "504" ||
+         exception.CompletionCode == "550" &&
+         Regex.IsMatch(client.LastReply.Message?.Trim() ?? "",
+             @"^(?:permission denied|access denied|not enough privileges)[.!]?$",
+             RegexOptions.IgnoreCase | RegexOptions.CultureInvariant));
 
     private static void ReplaceWithBackup(FtpClient client, string stagedPath, string remotePath)
     {
