@@ -41,6 +41,45 @@ public class FtpsPublishTests
         Assert.DoesNotContain("STOR /report.pdf", server.Commands);
     }
 
+    [Fact]
+    public void LiteralCharactersArePreservedInDirectoriesAndFileNames()
+    {
+        using var server = new ScriptedServer();
+        using var client = server.Connect();
+        string path = FtpsTransfer.EnsureDestination(client, ["100%..draft"], new HashSet<string>());
+        WithFile(local => FtpsTransfer.UploadFile(client, path + "/report..%2e.pdf", local));
+        Assert.Contains("MKD /100%..draft", server.Commands);
+        Assert.Equal("replacement", Encoding.UTF8.GetString(server.Files["/100%..draft/report..%2e.pdf"]));
+    }
+
+    [Theory]
+    [InlineData(".")]
+    [InlineData("..")]
+    [InlineData(".. ")]
+    [InlineData("a/../b")]
+    [InlineData("a\\..\\b")]
+    [InlineData("file\r\nDELE report.pdf")]
+    [InlineData("file\0suffix")]
+    public void UnsafeDirectoryComponentsAreRejectedBeforeMkdir(string name)
+    {
+        using var server = new ScriptedServer();
+        using var client = server.Connect();
+        Assert.Throws<IOException>(() => FtpsTransfer.EnsureDestination(client, ["first", name], new HashSet<string>()));
+        Assert.DoesNotContain(server.Commands, command => command.StartsWith("MKD ", StringComparison.Ordinal));
+    }
+
+    [Theory]
+    [InlineData("/base/../report.pdf")]
+    [InlineData("/base/report.pdf\r\nDELE old.pdf")]
+    [InlineData("/base//report.pdf")]
+    public void UnsafeUploadPathsAreRejectedBeforeStaging(string path)
+    {
+        using var server = new ScriptedServer();
+        using var client = server.Connect();
+        WithFile(local => Assert.Throws<IOException>(() => FtpsTransfer.UploadFile(client, path, local)));
+        Assert.DoesNotContain(server.Commands, command => command.StartsWith("STOR ", StringComparison.Ordinal));
+    }
+
     private static void WithFile(Action<string> run)
     {
         string path = Path.GetTempFileName();
