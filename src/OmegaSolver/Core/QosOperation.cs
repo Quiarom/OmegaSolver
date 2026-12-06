@@ -44,6 +44,9 @@ internal sealed class QosOperation(IQosRegistry registry, Action<QosState> persi
         }
 
         bool alreadyApplied = before == 0;
+        if (alreadyApplied && !saved.HasBackup && saved.OriginalValueCaptured != false)
+            return new(QosStatus.Partial, "Qos_NoBackup");
+
         bool preservesExistingZero = alreadyApplied && saved.OriginalValueExists && saved.OriginalValue == 0;
         if (!saved.HasBackup && !preservesExistingZero)
         {

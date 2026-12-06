@@ -39,10 +39,27 @@ public class QosTests
     }
 
     [Fact]
-    public void ApplyWithPreexistingZeroKeepsItForOlderReleaseWithoutWritingRegistry()
+    public void ApplyDoesNotOverwriteAmbiguousLegacyRollbackForLiveZero()
+    {
+        using var fixture = new StateFixture();
+        const string legacy = """{"Version":1,"QoS":{"OriginalValueExists":false,"OriginalValue":null}}""";
+        File.WriteAllText(fixture.Path, legacy);
+        var state = OmegaState.Load(fixture.Path);
+        var registry = new SimulatedRegistry { Value = 0 };
+        var operation = new QosOperation(registry, next => state.SaveQosState(next, fixture.Path), _ => { });
+
+        Assert.Equal(new QosResult(QosStatus.Partial, "Qos_NoBackup"), operation.Apply(state.QoS));
+        Assert.Equal(legacy, File.ReadAllText(fixture.Path));
+        Assert.Equal(new QosResult(QosStatus.Partial, "Qos_NoBackup"),
+            operation.Restore(OmegaState.Load(fixture.Path).QoS));
+        Assert.Equal(0, registry.Writes);
+    }
+
+    [Fact]
+    public void ApplyWithPreexistingZeroAndNoPendingRollbackKeepsItForOlderRelease()
     {
         var registry = new SimulatedRegistry { Value = 0 };
-        var saved = new QosState();
+        var saved = new QosState { OriginalValueCaptured = false };
         int saves = 0;
         var operation = new QosOperation(registry, next => { saved = next; saves++; }, _ => { });
 
