@@ -8,6 +8,32 @@ namespace OmegaSolver.Tests;
 public class QosTests
 {
     [Fact]
+    public void FailedBackupStopsTheCallerBeforeChangingSystemSettings()
+    {
+        using var fixture = new StateFixture();
+        var state = new OmegaState();
+        state.Services["bits"] = "Running";
+        state.Save(fixture.Path);
+        string original = File.ReadAllText(fixture.Path);
+        state.PowerPlan.OriginalSchemeGuid = "simulated-original-plan";
+        bool changedSettings = false;
+
+        Exception? failure;
+        using (File.Open(fixture.Path + ".lock", FileMode.Open, FileAccess.ReadWrite, FileShare.None))
+        {
+            failure = Record.Exception(() =>
+            {
+                state.Save(fixture.Path);
+                changedSettings = true;
+            });
+        }
+
+        Assert.False(changedSettings);
+        Assert.IsType<IOException>(failure);
+        Assert.Equal(original, File.ReadAllText(fixture.Path));
+    }
+
+    [Fact]
     public void FirstReadCanRetryAfterLockTimeoutWithoutLosingBackups()
     {
         using var fixture = new StateFixture();

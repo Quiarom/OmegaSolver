@@ -140,12 +140,14 @@ public static class CleanupOps
 
     public static async Task DeepCleanAsync()
     {
+        bool backupSaved = false;
         try
         {
             if (Owner is null) return;
             if (!Confirm.HeavyAction(Loc.Get("Confirm_DeepClean_Title"), Loc.Get("Confirm_DeepClean_Message"))) return;
 
             OmegaState.Current.SaveBeforeDeepClean();
+            backupSaved = true;
             Log.Write(Loc.Get("Clean_Deep_Disabling"));
             SystemTools.Hidden("powercfg.exe", "-h", "off");
             Log.Write(Loc.Get("Clean_Deep_StoppingServices"));
@@ -193,7 +195,10 @@ public static class CleanupOps
         }
         catch (Exception ex)
         {
-            try { OmegaState.RestoreServices(); } catch { }
+            if (backupSaved)
+            {
+                try { OmegaState.RestoreServices(); } catch { }
+            }
             Log.Write(Loc.Get("Log_TaskError", ex.Message));
             Ui.ShowTaskError("Limpieza Profunda", ex);
         }
@@ -478,10 +483,10 @@ public static class CleanupOps
             await TaskRunner.RunProcessAsync(Owner, Loc.Get("Task_Drivers_Title"), Steps("Task_Drivers_Step", 4),
                 (_, _) =>
                 {
+                    OmegaState.Current.SaveBeforeDeepClean();
                     Process? dism = null;
                     try
                     {
-                        OmegaState.Current.SaveBeforeDeepClean();
                         Log.Write(Loc.Get("Drivers_Start"));
                         try { RestorePointService.Create("Before driver cleanup"); } catch { }
 

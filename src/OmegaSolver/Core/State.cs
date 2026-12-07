@@ -145,20 +145,13 @@ public sealed class OmegaState
 
     private void Save(string path, bool protectedLocation)
     {
-        try
+        lock (SaveGate)
         {
-            lock (SaveGate)
-            {
-                using var lease = LockState(path, protectedLocation);
-                var saved = ReadState(path, out bool missing).QoS;
-                if ((!missing && !saved.BackupUnreadable) || !QoS.HasBackup)
-                    QoS = saved;
-                SaveState(path);
-            }
-        }
-        catch (Exception ex)
-        {
-            Log.Write("[WARN] Error guardando estado reversible: " + ex.Message);
+            using var lease = LockState(path, protectedLocation);
+            var saved = ReadState(path, out bool missing).QoS;
+            if ((!missing && !saved.BackupUnreadable) || !QoS.HasBackup)
+                QoS = saved;
+            SaveState(path);
         }
     }
 
@@ -230,25 +223,17 @@ public sealed class OmegaState
 
     public void SaveBeforeDeepClean()
     {
-        try
-        {
-            FastStartup.OriginalHibernationEnabled ??= SystemTools.HibernationEnabled();
-            FastStartup.OriginalHiberbootEnabled ??= SystemTools.HiberbootEnabled();
+        FastStartup.OriginalHibernationEnabled ??= SystemTools.HibernationEnabled();
+        FastStartup.OriginalHiberbootEnabled ??= SystemTools.HiberbootEnabled();
 
-            foreach (string name in ServiceNames)
-            {
-                if (Services.TryGetValue(name, out var existing) && existing is not null) continue;
-                Services[name] = SystemTools.ServiceStatus(name);
-            }
-
-            Save();
-            Log.Write(Loc.Get("Log_ReversibleSaved"));
-        }
-        catch (Exception ex)
+        foreach (string name in ServiceNames)
         {
-            Log.Write("[WARN] Error guardando estado reversible: " + ex.Message);
-            Ui.ShowTaskError("Guardar Estado Reversible", ex);
+            if (Services.TryGetValue(name, out var existing) && existing is not null) continue;
+            Services[name] = SystemTools.ServiceStatus(name);
         }
+
+        Save();
+        Log.Write(Loc.Get("Log_ReversibleSaved"));
     }
 
     public void SaveBeforePowerPlanChange()
