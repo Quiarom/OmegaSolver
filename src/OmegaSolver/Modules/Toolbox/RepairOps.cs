@@ -331,15 +331,24 @@ public static class RepairOps
     private static QosOperation QosWork(OmegaState state) =>
         new(new QosRegistry(Registry.LocalMachine, QosRegistry.Subkey), state.SaveQosState, LogQosError);
 
-    private static QosResult RunQos(bool restoring)
+    private static QosResult RunQos(bool restoring) => RunQos(restoring, OmegaState.QosGate,
+        () => OmegaState.Current, () => OmegaState.Load().QoS, QosWork);
+
+    internal static QosResult RunQos(bool restoring, QosOperationGate gate, Func<OmegaState> current,
+        Func<QosState> readQos, Func<OmegaState, QosOperation> createOperation)
     {
         try
         {
-            return OmegaState.QosGate.Run(restoring, () =>
+            return gate.Run(restoring, () =>
             {
-                var state = OmegaState.Current;
-                var saved = OmegaState.Load().QoS;
-                var operation = QosWork(state);
+                OmegaState state;
+                try { state = current(); }
+                catch (IOException ex) when (ex.InnerException is null or IOException)
+                {
+                    state = current();
+                }
+                var saved = readQos();
+                var operation = createOperation(state);
                 return restoring ? operation.Restore(saved) : operation.Apply(saved);
             });
         }

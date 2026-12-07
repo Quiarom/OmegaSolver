@@ -8,6 +8,38 @@ namespace OmegaSolver.Tests;
 
 public class QosTests
 {
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void QosRecoversAfterTransientColdCacheRead(bool restoring)
+    {
+        using var fixture = new StateFixture();
+        var original = new OmegaState();
+        original.PowerPlan.OriginalSchemeGuid = "simulated-original-plan";
+        if (restoring)
+            original.QoS = new QosState { OriginalValueCaptured = true, OriginalValueExists = true, OriginalValue = 20 };
+        original.SaveState(fixture.Path);
+        var current = new OmegaState.CurrentState(fixture.Path);
+        using var file = File.Open(fixture.Path, FileMode.Open, FileAccess.ReadWrite, FileShare.None);
+        var registry = new SimulatedRegistry { Value = restoring ? 0 : 20 };
+        var gate = new QosOperationGate(fixture.Path + ".qos.lock");
+
+        var result = RepairOps.RunQos(restoring, gate, () =>
+        {
+            try { return current.Value; }
+            finally { file.Dispose(); }
+        }, () => OmegaState.Load(fixture.Path).QoS,
+            state => new QosOperation(registry, snapshot => state.SaveQosState(snapshot, fixture.Path), _ => { }));
+
+        Assert.Equal(QosStatus.Done, result.Status);
+        Assert.Equal(restoring ? 20 : 0, registry.Value);
+        Assert.Equal(1, registry.Writes);
+        var saved = OmegaState.Load(fixture.Path);
+        Assert.Equal("simulated-original-plan", saved.PowerPlan.OriginalSchemeGuid);
+        Assert.Equal(!restoring, saved.QoS.OriginalValueCaptured);
+        Assert.Equal(restoring ? (int?)null : 20, saved.QoS.OriginalValue);
+    }
+
     [Fact]
     public void PowerPlanRetryRecapturesAfterFailedBackupSave()
     {
