@@ -112,7 +112,8 @@ public sealed class OmegaState
         return ReadState(path, out _, requireReadable);
     }
 
-    private static OmegaState ReadState(string path, out bool missing, bool requireReadable = false)
+    private static OmegaState ReadState(string path, out bool missing, bool requireReadable = false,
+        OmegaState? backupFallback = null)
     {
         missing = false;
         try
@@ -120,6 +121,8 @@ public sealed class OmegaState
             var loaded = JsonSerializer.Deserialize<OmegaState>(File.ReadAllText(path), Options);
             if (loaded is not null && loaded.Version == 1 && loaded.QoS is not null)
             {
+                loaded.PowerPlan ??= backupFallback?.PowerPlan ?? new();
+                loaded.FastStartup ??= backupFallback?.FastStartup ?? new();
                 loaded.Services ??= new(StringComparer.OrdinalIgnoreCase);
                 foreach (string name in ServiceNames)
                 {
@@ -301,7 +304,7 @@ public sealed class OmegaState
         lock (SaveGate)
         {
             using var lease = LockState(path, protectedLocation);
-            var latest = ReadState(path, out bool missing);
+            var latest = ReadState(path, out bool missing, backupFallback: this);
             if (latest.QoS.BackupUnreadable)
                 throw new IOException("No se pudo leer el respaldo de QoS.");
             if (missing)
