@@ -237,7 +237,7 @@ public sealed class OmegaState
             lock (SaveGate)
             {
                 using var lease = LockState(path, protectedLocation);
-                var latest = ReadState(path, out bool missing, ReadMode.RequireReadable);
+                var latest = ReadState(path, out bool missing, ReadMode.RequireReadable, backupFallback: _value);
                 return missing ? _value ?? latest : latest;
             }
         }

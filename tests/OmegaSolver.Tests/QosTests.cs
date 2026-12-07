@@ -254,6 +254,32 @@ public class QosTests
     }
 
     [Fact]
+    public void RevertUsesCachedPowerBackupsAndFreshServicesWhenDiskPowerSectionsAreNull()
+    {
+        using var fixture = new StateFixture();
+        var original = new OmegaState();
+        original.PowerPlan.OriginalSchemeGuid = "cached-plan";
+        original.FastStartup.OriginalHibernationEnabled = true;
+        original.Services["bits"] = "Stopped";
+        original.Save(fixture.Path);
+        var cache = new OmegaState.CurrentState(fixture.Path);
+        Assert.Equal("cached-plan", cache.Value.PowerPlan.OriginalSchemeGuid);
+
+        File.WriteAllText(fixture.Path, """
+            {"Version":1,"PowerPlan":null,"FastStartup":null,"Services":{"bits":"Running"},"QoS":{}}
+            """);
+        var commands = new List<string>();
+        var busy = new QosResult(QosStatus.Partial, "Qos_Busy");
+        string? serviceBackup = null;
+        var result = RepairOps.RevertChanges(cache.ReadForRevert, () => busy,
+            args => commands.Add(string.Join(" ", args)), state => serviceBackup = state.Services["bits"]);
+
+        Assert.Equal(busy, result);
+        Assert.Equal(new[] { "-setactive cached-plan", "-h on" }, commands);
+        Assert.Equal("Running", serviceBackup);
+    }
+
+    [Fact]
     public void FirstReadCanRetryAfterLockTimeoutWithoutLosingBackups()
     {
         using var fixture = new StateFixture();
