@@ -691,6 +691,26 @@ public class QosTests
         Assert.False(saved.QoS.OriginalValueCaptured);
     }
 
+    [Fact]
+    public void QosSavePreservesCachedServicesWhenDiskServicesSectionIsNull()
+    {
+        using var fixture = new StateFixture();
+        var cached = new OmegaState();
+        cached.PowerPlan.OriginalSchemeGuid = "cached-plan";
+        cached.Services["FontCache"] = "Running";
+        File.WriteAllText(fixture.Path, """
+            {"Version":1,"PowerPlan":{"OriginalSchemeGuid":"disk-plan"},"Services":null,"QoS":{}}
+            """);
+
+        cached.SaveQosState(new QosState { OriginalValueCaptured = false }, fixture.Path);
+
+        Assert.Equal("Running", cached.Services["FontCache"]);
+        var saved = OmegaState.Load(fixture.Path);
+        Assert.Equal("Running", saved.Services["FontCache"]);
+        Assert.Equal("disk-plan", saved.PowerPlan.OriginalSchemeGuid);
+        Assert.False(saved.QoS.OriginalValueCaptured);
+    }
+
     private sealed class StateFixture : IDisposable
     {
         private readonly DirectoryInfo _directory = Directory.CreateTempSubdirectory("omegasolver-qos-");

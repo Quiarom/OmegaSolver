@@ -135,7 +135,9 @@ public sealed class OmegaState
             {
                 loaded.PowerPlan ??= backupFallback?.PowerPlan ?? new();
                 loaded.FastStartup ??= backupFallback?.FastStartup ?? new();
-                loaded.Services ??= new(StringComparer.OrdinalIgnoreCase);
+                loaded.Services ??= backupFallback is null
+                    ? new(StringComparer.OrdinalIgnoreCase)
+                    : new(backupFallback.Services, backupFallback.Services.Comparer);
                 foreach (string name in ServiceNames)
                 {
                     if (!loaded.Services.ContainsKey(name)) loaded.Services[name] = null;
