@@ -62,6 +62,7 @@ public sealed class OmegaState
         PropertyNameCaseInsensitive = true
     };
     private static readonly object SaveGate = new();
+    private static readonly object CaptureGate = new();
     internal static QosOperationGate QosGate { get; } = new();
 
     private sealed class QosStateConverter : JsonConverter<QosState>
@@ -221,34 +222,69 @@ public sealed class OmegaState
         }
     }
 
-    public void SaveBeforeDeepClean()
+    public void SaveBeforeDeepClean() => SaveBeforeDeepClean(SystemTools.HibernationEnabled,
+        SystemTools.HiberbootEnabled, SystemTools.ServiceStatus, state => state.Save());
+
+    internal void SaveBeforeDeepClean(Func<bool> hibernationEnabled, Func<int?> hiberbootEnabled,
+        Func<string, string?> serviceStatus, Action<OmegaState> save)
     {
-        FastStartup.OriginalHibernationEnabled ??= SystemTools.HibernationEnabled();
-        FastStartup.OriginalHiberbootEnabled ??= SystemTools.HiberbootEnabled();
-
-        foreach (string name in ServiceNames)
+        lock (CaptureGate)
         {
-            if (Services.TryGetValue(name, out var existing) && existing is not null) continue;
-            Services[name] = SystemTools.ServiceStatus(name);
-        }
+            var fastStartup = new FastStartupState
+            {
+                OriginalHibernationEnabled = FastStartup.OriginalHibernationEnabled ?? hibernationEnabled(),
+                OriginalHiberbootEnabled = FastStartup.OriginalHiberbootEnabled ?? hiberbootEnabled()
+            };
+            var services = new Dictionary<string, string?>(Services, Services.Comparer);
+            foreach (string name in ServiceNames)
+            {
+                if (services.TryGetValue(name, out var existing) && existing is not null) continue;
+                services[name] = serviceStatus(name);
+            }
 
-        Save();
+            SaveCapturedState(save, fastStartup: fastStartup, services: services);
+        }
         Log.Write(Loc.Get("Log_ReversibleSaved"));
     }
 
-    public void SaveBeforePowerPlanChange()
+    public void SaveBeforePowerPlanChange() =>
+        SaveBeforePowerPlanChange(SystemTools.ActivePowerScheme, state => state.Save());
+
+    internal void SaveBeforePowerPlanChange(Func<string?> activePowerScheme, Action<OmegaState> save)
     {
-        if (string.IsNullOrWhiteSpace(PowerPlan.OriginalSchemeGuid))
+        lock (CaptureGate)
         {
-            string? current = SystemTools.ActivePowerScheme();
-            if (current is not null)
+            string? original = PowerPlan.OriginalSchemeGuid;
+            bool captured = false;
+            if (string.IsNullOrWhiteSpace(original) && activePowerScheme() is { } current)
             {
-                PowerPlan.OriginalSchemeGuid = current;
-                Log.Write(Loc.Get("Log_OriginalPlan"));
+                original = current;
+                captured = true;
             }
+            SaveCapturedState(save, powerPlan: new PowerPlanState { OriginalSchemeGuid = original });
+            if (captured)
+                Log.Write(Loc.Get("Log_OriginalPlan"));
         }
-        PowerPlan.TargetSchemeGuid = "8c5e7fda-e8bf-4a96-9a85-a6e23a8c635c";
-        Save();
+    }
+
+    private void SaveCapturedState(Action<OmegaState> save, PowerPlanState? powerPlan = null,
+        FastStartupState? fastStartup = null, Dictionary<string, string?>? services = null)
+    {
+        lock (SaveGate)
+        {
+            var candidate = (OmegaState)MemberwiseClone();
+            if (powerPlan is not null) candidate.PowerPlan = powerPlan;
+            if (fastStartup is not null) candidate.FastStartup = fastStartup;
+            if (services is not null) candidate.Services = services;
+
+            save(candidate);
+
+            PowerPlan = candidate.PowerPlan;
+            FastStartup = candidate.FastStartup;
+            Services = candidate.Services;
+            QoS = candidate.QoS;
+            SavedAt = candidate.SavedAt;
+        }
     }
 
     internal void SaveQosState(QosState snapshot) => SaveQosState(snapshot, PathFile, protectedLocation: true);
