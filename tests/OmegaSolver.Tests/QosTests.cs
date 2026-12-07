@@ -75,6 +75,35 @@ public class QosTests
     }
 
     [Fact]
+    public void RevertUsesOneBackupSnapshotAcrossQosSave()
+    {
+        using var fixture = new StateFixture();
+        var cached = new OmegaState();
+        cached.PowerPlan.OriginalSchemeGuid = "older-plan";
+        cached.FastStartup.OriginalHibernationEnabled = true;
+        cached.Services["bits"] = "Stopped";
+
+        var newer = new OmegaState();
+        newer.PowerPlan.OriginalSchemeGuid = "newer-plan";
+        newer.FastStartup.OriginalHibernationEnabled = false;
+        newer.Services["bits"] = "Running";
+        newer.Save(fixture.Path);
+        var commands = new List<string>();
+        string? serviceBackup = null;
+
+        var result = RepairOps.RevertChanges(() => cached, () =>
+        {
+            cached.SaveQosState(new QosState { OriginalValueCaptured = false }, fixture.Path);
+            return new(QosStatus.Done);
+        }, args => commands.Add(string.Join(" ", args)), state => serviceBackup = state.Services["bits"]);
+
+        Assert.Equal(QosStatus.Done, result.Status);
+        Assert.Equal("newer-plan", cached.PowerPlan.OriginalSchemeGuid);
+        Assert.Equal(new[] { "-setactive older-plan", "-h on" }, commands);
+        Assert.Equal("Stopped", serviceBackup);
+    }
+
+    [Fact]
     public void RevertRetriesUnrelatedBackupsAfterFirstStateLockTimeout()
     {
         using var fixture = new StateFixture();

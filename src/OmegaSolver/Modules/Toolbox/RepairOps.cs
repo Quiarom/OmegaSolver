@@ -277,7 +277,7 @@ public static class RepairOps
         state => state.RestoreSavedServices());
 
     internal static QosResult RevertChanges(Func<OmegaState> readState, Func<QosResult> restoreQos,
-        Action<string[]> runPowerCfg, Action<OmegaState> restoreServices)
+        Action<string[]> runPowerCfg, Action<OmegaState.RevertSnapshot> restoreServices)
     {
         Log.Write(Loc.Get("Revert_Start"));
         try
@@ -295,7 +295,7 @@ public static class RepairOps
                 RestorePowerPlan(state);
             }
 
-            if (state.FastStartup.OriginalHibernationEnabled == true)
+            if (state.OriginalHibernationEnabled == true)
             {
                 runPowerCfg(["-h", "on"]);
                 Log.Write(Loc.Get("Revert_Hibernation"));
@@ -310,17 +310,17 @@ public static class RepairOps
             return new(QosStatus.Failed, "Qos_Unexpected");
         }
 
-        void RestorePowerPlan(OmegaState state)
+        void RestorePowerPlan(OmegaState.RevertSnapshot state)
         {
-            if (string.IsNullOrWhiteSpace(state.PowerPlan.OriginalSchemeGuid)) return;
-            runPowerCfg(["-setactive", state.PowerPlan.OriginalSchemeGuid!]);
+            if (string.IsNullOrWhiteSpace(state.OriginalSchemeGuid)) return;
+            runPowerCfg(["-setactive", state.OriginalSchemeGuid]);
             Log.Write(Loc.Get("Revert_PowerRestored"));
         }
     }
 
-    private static OmegaState? ReadRevertState(Func<OmegaState> readState)
+    private static OmegaState.RevertSnapshot? ReadRevertState(Func<OmegaState> readState)
     {
-        try { return readState(); }
+        try { return readState().SnapshotForRevert(); }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
             Log.Write(Loc.Get("Clean_Error", ex.Message));

@@ -325,9 +325,20 @@ public sealed class OmegaState
 
     public static void RestoreServices() => RestoreServices(() => Current.Services);
 
-    internal void RestoreSavedServices() => RestoreServices(() => Services);
+    internal RevertSnapshot SnapshotForRevert()
+    {
+        lock (SaveGate)
+            return new(PowerPlan.OriginalSchemeGuid, FastStartup.OriginalHibernationEnabled,
+                new Dictionary<string, string?>(Services, Services.Comparer));
+    }
 
-    private static void RestoreServices(Func<Dictionary<string, string?>> readServices)
+    internal sealed record RevertSnapshot(string? OriginalSchemeGuid, bool? OriginalHibernationEnabled,
+        IReadOnlyDictionary<string, string?> Services)
+    {
+        internal void RestoreSavedServices() => RestoreServices(() => Services);
+    }
+
+    private static void RestoreServices(Func<IReadOnlyDictionary<string, string?>> readServices)
     {
         foreach (string name in ServiceNames)
         {
