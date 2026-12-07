@@ -1,6 +1,7 @@
 using System.Diagnostics;
 using Microsoft.Win32;
 using OmegaSolver.Core;
+using OmegaSolver.Modules.Toolbox;
 using Xunit;
 
 namespace OmegaSolver.Tests;
@@ -116,6 +117,46 @@ public class QosProcessTests
         }
     }
 
+    [Fact]
+    public async Task RevertReadsCleanupBackupSavedByAnotherProcessDuringQos()
+    {
+        var directory = Directory.CreateTempSubdirectory("omegasolver-revert-snapshot-");
+        string path = Path.Combine(directory.FullName, "reversible-state.json");
+        try
+        {
+            new OmegaState().Save(path);
+            var cache = new OmegaState.CurrentState(path);
+            var cached = cache.Value;
+            var commands = new List<string>();
+            string? serviceBackup = null;
+            using var child = StartChild("save-cleanup", path);
+            try
+            {
+                var result = RepairOps.RevertChanges(cache.ReadForRevert, () =>
+                {
+                    child.StandardInput.WriteLine("save");
+                    child.WaitForExitAsync().WaitAsync(Timeout).GetAwaiter().GetResult();
+                    cached.SaveQosState(new QosState { OriginalValueCaptured = false }, path);
+                    return new(QosStatus.Done);
+                }, args => commands.Add(string.Join(" ", args)), state => serviceBackup = state.Services["bits"]);
+
+                Assert.Equal(0, child.ExitCode);
+                Assert.Equal(QosStatus.Done, result.Status);
+                Assert.Equal(new[] { "-h on" }, commands);
+                Assert.Equal("Stopped", serviceBackup);
+            }
+            finally
+            {
+                if (!child.HasExited)
+                {
+                    child.Kill();
+                    await child.WaitForExitAsync().WaitAsync(Timeout);
+                }
+            }
+        }
+        finally { directory.Delete(recursive: true); }
+    }
+
     private static Process StartChild(params string[] arguments)
     {
         var options = new ProcessStartInfo(Path.ChangeExtension(typeof(QosProcessTests).Assembly.Location, ".exe"))
@@ -131,6 +172,16 @@ public class QosProcessTests
 
     private static int Main(string[] args)
     {
+        if (args is ["save-cleanup", string cleanupPath])
+        {
+            if (Console.ReadLine() != "save") return 1;
+            var state = OmegaState.Load(cleanupPath);
+            state.FastStartup.OriginalHibernationEnabled = true;
+            state.Services["bits"] = "Stopped";
+            state.Save(cleanupPath);
+            return 0;
+        }
+
         if (args is ["--verify-production-qos-lock"])
         {
             using var identity = System.Security.Principal.WindowsIdentity.GetCurrent();

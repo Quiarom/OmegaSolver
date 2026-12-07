@@ -272,7 +272,7 @@ public static class RepairOps
         ShowQosResult(owner, title, result);
     }
 
-    private static QosResult RevertChanges() => RevertChanges(() => OmegaState.Current,
+    private static QosResult RevertChanges() => RevertChanges(OmegaState.ReadForRevert,
         () => RunQos(restoring: true), args => SystemTools.Hidden("powercfg.exe", args),
         state => state.RestoreSavedServices());
 
@@ -282,19 +282,12 @@ public static class RepairOps
         Log.Write(Loc.Get("Revert_Start"));
         try
         {
-            var state = ReadRevertState(readState);
-            if (state is not null) RestorePowerPlan(state);
-
             var result = restoreQos();
-
+            var state = ReadRevertState(readState) ?? ReadRevertState(readState);
             if (state is null)
-            {
-                state = ReadRevertState(readState);
-                if (state is null)
-                    return result.Status == QosStatus.Done ? new(QosStatus.Partial, "Qos_Unexpected") : result;
-                RestorePowerPlan(state);
-            }
+                return result.Status == QosStatus.Done ? new(QosStatus.Partial, "Qos_Unexpected") : result;
 
+            RestorePowerPlan(state);
             if (state.OriginalHibernationEnabled == true)
             {
                 runPowerCfg(["-h", "on"]);

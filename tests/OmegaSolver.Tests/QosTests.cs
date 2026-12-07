@@ -104,7 +104,7 @@ public class QosTests
     }
 
     [Fact]
-    public void RevertUsesOneBackupSnapshotAcrossQosSave()
+    public void RevertUsesOneBackupSnapshotEvenIfCacheChangesDuringPowerRestore()
     {
         using var fixture = new StateFixture();
         var cached = new OmegaState();
@@ -120,11 +120,12 @@ public class QosTests
         var commands = new List<string>();
         string? serviceBackup = null;
 
-        var result = RepairOps.RevertChanges(() => cached, () =>
+        var result = RepairOps.RevertChanges(() => cached, () => new(QosStatus.Done), args =>
         {
-            cached.SaveQosState(new QosState { OriginalValueCaptured = false }, fixture.Path);
-            return new(QosStatus.Done);
-        }, args => commands.Add(string.Join(" ", args)), state => serviceBackup = state.Services["bits"]);
+            commands.Add(string.Join(" ", args));
+            if (args[0] == "-setactive")
+                cached.SaveQosState(new QosState { OriginalValueCaptured = false }, fixture.Path);
+        }, state => serviceBackup = state.Services["bits"]);
 
         Assert.Equal(QosStatus.Done, result.Status);
         Assert.Equal("newer-plan", cached.PowerPlan.OriginalSchemeGuid);
@@ -147,11 +148,11 @@ public class QosTests
         string? serviceBackup = null;
         var partial = new QosResult(QosStatus.Partial, "Qos_Busy");
 
-        var result = RepairOps.RevertChanges(() => current.Value, () =>
+        var result = RepairOps.RevertChanges(() =>
         {
-            lease.Dispose();
-            return partial;
-        }, args => powerCommands.Add(string.Join(" ", args)),
+            try { return current.ReadForRevert(); }
+            finally { lease.Dispose(); }
+        }, () => partial, args => powerCommands.Add(string.Join(" ", args)),
             state => serviceBackup = state.Services["bits"]);
 
         Assert.Equal(new[] { "-setactive simulated-original-plan", "-h on" }, powerCommands);

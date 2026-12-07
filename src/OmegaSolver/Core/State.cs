@@ -226,9 +226,17 @@ public sealed class OmegaState
         set => Cached.Value = value;
     }
 
+    internal static OmegaState ReadForRevert() => Cached.ReadForRevert();
+
     internal sealed class CurrentState(string path, bool protectedLocation = false)
     {
         private OmegaState? _value;
+
+        internal OmegaState ReadForRevert()
+        {
+            lock (SaveGate)
+                return ReadWithLock(path, protectedLocation, ReadMode.RequireReadable);
+        }
 
         internal OmegaState Value
         {
