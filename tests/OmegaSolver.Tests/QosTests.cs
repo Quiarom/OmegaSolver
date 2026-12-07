@@ -70,6 +70,38 @@ public class QosTests
     }
 
     [Fact]
+    public void RevertRecoversBackupsAfterTransientStateFileReadFailure()
+    {
+        using var fixture = new StateFixture();
+        var original = new OmegaState();
+        original.PowerPlan.OriginalSchemeGuid = "simulated-original-plan";
+        original.FastStartup.OriginalHibernationEnabled = true;
+        original.Services["bits"] = "Stopped";
+        original.Save(fixture.Path);
+        var current = new OmegaState.CurrentState(fixture.Path);
+        using var file = File.Open(fixture.Path, FileMode.Open, FileAccess.ReadWrite, FileShare.None);
+        var powerCommands = new List<string>();
+        string? serviceBackup = null;
+        var partial = new QosResult(QosStatus.Partial, "Qos_Unexpected");
+        var done = new QosResult(QosStatus.Done, "Revert_QoSRestored");
+        int reads = 0;
+
+        var result = RepairOps.RevertChanges(() => ++reads == 1
+            ? throw new IOException("Simulated initial state lock timeout.")
+            : current.Value, () =>
+        {
+            Exception? failure = Record.Exception(() => { _ = current.Value; });
+            file.Dispose();
+            return failure is IOException ? partial : done;
+        }, args => powerCommands.Add(string.Join(" ", args)),
+            state => serviceBackup = state.Services["bits"]);
+
+        Assert.Equal(new[] { "-setactive simulated-original-plan", "-h on" }, powerCommands);
+        Assert.Equal("Stopped", serviceBackup);
+        Assert.Equal(partial, result);
+    }
+
+    [Fact]
     public void FailedBackupStopsTheCallerBeforeChangingSystemSettings()
     {
         using var fixture = new StateFixture();

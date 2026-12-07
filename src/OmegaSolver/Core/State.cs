@@ -106,13 +106,13 @@ public sealed class OmegaState
         }
     }
 
-    private static OmegaState ReadWithLock(string path, bool protectedLocation)
+    private static OmegaState ReadWithLock(string path, bool protectedLocation, bool requireReadable = false)
     {
         using var lease = LockState(path, protectedLocation);
-        return ReadState(path, out _);
+        return ReadState(path, out _, requireReadable);
     }
 
-    private static OmegaState ReadState(string path, out bool missing)
+    private static OmegaState ReadState(string path, out bool missing, bool requireReadable = false)
     {
         missing = false;
         try
@@ -135,8 +135,12 @@ public sealed class OmegaState
         }
         catch (Exception ex)
         {
+            if (requireReadable)
+                throw new IOException("No se pudo leer el estado reversible.", ex);
             Log.Write("No se pudo leer reversible-state.json: " + ex.Message);
         }
+        if (requireReadable)
+            throw new IOException("El estado reversible no tiene un formato válido.");
         return new OmegaState { QoS = new QosState { BackupUnreadable = true } };
     }
 
@@ -212,7 +216,7 @@ public sealed class OmegaState
             get
             {
                 lock (SaveGate)
-                    return _value ??= ReadWithLock(path, protectedLocation);
+                    return _value ??= ReadWithLock(path, protectedLocation, requireReadable: true);
             }
             set
             {
