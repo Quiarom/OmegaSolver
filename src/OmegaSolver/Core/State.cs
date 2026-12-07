@@ -312,6 +312,9 @@ public sealed class OmegaState
             }
             latest.QoS = snapshot;
             latest.SaveState(path, write);
+            PowerPlan = latest.PowerPlan;
+            FastStartup = latest.FastStartup;
+            Services = latest.Services;
             QoS = snapshot;
             SavedAt = latest.SavedAt;
         }

@@ -485,6 +485,37 @@ public class QosTests
         Assert.Equal(20, persisted.QoS.OriginalValue);
     }
 
+    [Fact]
+    public void MissingStateUsesBackupsRefreshedByTheLastSuccessfulQosSave()
+    {
+        using var fixture = new StateFixture();
+        var old = new OmegaState();
+        old.PowerPlan.OriginalSchemeGuid = "old-plan";
+        old.FastStartup.OriginalHibernationEnabled = false;
+        old.Services["bits"] = "Stopped";
+        old.Save(fixture.Path);
+        var cached = OmegaState.Load(fixture.Path);
+
+        var newer = OmegaState.Load(fixture.Path);
+        newer.PowerPlan.OriginalSchemeGuid = "new-plan";
+        newer.FastStartup.OriginalHibernationEnabled = true;
+        newer.FastStartup.OriginalHiberbootEnabled = 1;
+        newer.Services["bits"] = "Running";
+        newer.Save(fixture.Path);
+
+        cached.SaveQosState(new QosState { OriginalValueCaptured = true, OriginalValueExists = true, OriginalValue = 20 },
+            fixture.Path);
+        File.Delete(fixture.Path);
+        cached.SaveQosState(new QosState { OriginalValueCaptured = false }, fixture.Path);
+
+        var recovered = OmegaState.Load(fixture.Path);
+        Assert.Equal("new-plan", recovered.PowerPlan.OriginalSchemeGuid);
+        Assert.True(recovered.FastStartup.OriginalHibernationEnabled);
+        Assert.Equal(1, recovered.FastStartup.OriginalHiberbootEnabled);
+        Assert.Equal("Running", recovered.Services["bits"]);
+        Assert.False(recovered.QoS.OriginalValueCaptured);
+    }
+
     private sealed class StateFixture : IDisposable
     {
         private readonly DirectoryInfo _directory = Directory.CreateTempSubdirectory("omegasolver-qos-");
