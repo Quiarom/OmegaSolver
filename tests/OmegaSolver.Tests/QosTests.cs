@@ -1,12 +1,40 @@
 using System.Text.Json;
 using Microsoft.Win32;
 using OmegaSolver.Core;
+using OmegaSolver.Modules.Toolbox;
 using Xunit;
 
 namespace OmegaSolver.Tests;
 
 public class QosTests
 {
+    [Fact]
+    public void RevertRetriesUnrelatedBackupsAfterFirstStateLockTimeout()
+    {
+        using var fixture = new StateFixture();
+        var original = new OmegaState();
+        original.PowerPlan.OriginalSchemeGuid = "simulated-original-plan";
+        original.FastStartup.OriginalHibernationEnabled = true;
+        original.Services["bits"] = "Stopped";
+        original.Save(fixture.Path);
+        var current = new OmegaState.CurrentState(fixture.Path);
+        using var lease = File.Open(fixture.Path + ".lock", FileMode.Open, FileAccess.ReadWrite, FileShare.None);
+        var powerCommands = new List<string>();
+        string? serviceBackup = null;
+        var partial = new QosResult(QosStatus.Partial, "Qos_Busy");
+
+        var result = RepairOps.RevertChanges(() => current.Value, () =>
+        {
+            lease.Dispose();
+            return partial;
+        }, args => powerCommands.Add(string.Join(" ", args)),
+            state => serviceBackup = state.Services["bits"]);
+
+        Assert.Equal(new[] { "-setactive simulated-original-plan", "-h on" }, powerCommands);
+        Assert.Equal("Stopped", serviceBackup);
+        Assert.Equal(partial, result);
+    }
+
     [Fact]
     public void FailedBackupStopsTheCallerBeforeChangingSystemSettings()
     {

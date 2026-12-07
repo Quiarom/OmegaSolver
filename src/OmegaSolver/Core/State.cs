@@ -271,12 +271,16 @@ public sealed class OmegaState
         }
     }
 
-    public static void RestoreServices()
+    public static void RestoreServices() => RestoreServices(() => Current.Services);
+
+    internal void RestoreSavedServices() => RestoreServices(() => Services);
+
+    private static void RestoreServices(Func<Dictionary<string, string?>> readServices)
     {
         foreach (string name in ServiceNames)
         {
             string? original = null;
-            try { Current.Services.TryGetValue(name, out original); } catch { original = null; }
+            try { readServices().TryGetValue(name, out original); } catch { original = null; }
 
             if (string.IsNullOrWhiteSpace(original))
             {

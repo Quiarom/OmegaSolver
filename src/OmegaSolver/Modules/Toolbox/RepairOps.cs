@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using System.Globalization;
+using System.IO;
 using System.Text;
 using System.Windows;
 using Microsoft.Win32;
@@ -271,33 +272,59 @@ public static class RepairOps
         ShowQosResult(owner, title, result);
     }
 
-    private static QosResult RevertChanges()
+    private static QosResult RevertChanges() => RevertChanges(() => OmegaState.Current,
+        () => RunQos(restoring: true), args => SystemTools.Hidden("powercfg.exe", args),
+        state => state.RestoreSavedServices());
+
+    internal static QosResult RevertChanges(Func<OmegaState> readState, Func<QosResult> restoreQos,
+        Action<string[]> runPowerCfg, Action<OmegaState> restoreServices)
     {
         Log.Write(Loc.Get("Revert_Start"));
         try
         {
-            var state = OmegaState.Current;
-            if (!string.IsNullOrWhiteSpace(state.PowerPlan.OriginalSchemeGuid))
-            {
-                SystemTools.Hidden("powercfg.exe", "-setactive", state.PowerPlan.OriginalSchemeGuid!);
-                Log.Write(Loc.Get("Revert_PowerRestored"));
-            }
+            var state = ReadRevertState(readState);
+            if (state is not null) RestorePowerPlan(state);
 
-            var result = RunQos(restoring: true);
+            var result = restoreQos();
+
+            if (state is null)
+            {
+                state = ReadRevertState(readState);
+                if (state is null)
+                    return result.Status == QosStatus.Done ? new(QosStatus.Partial, "Qos_Unexpected") : result;
+                RestorePowerPlan(state);
+            }
 
             if (state.FastStartup.OriginalHibernationEnabled == true)
             {
-                SystemTools.Hidden("powercfg.exe", "-h", "on");
+                runPowerCfg(["-h", "on"]);
                 Log.Write(Loc.Get("Revert_Hibernation"));
             }
 
-            OmegaState.RestoreServices();
+            restoreServices(state);
             return result;
         }
         catch (Exception ex)
         {
             Log.Write(Loc.Get("Clean_Error", ex.Message));
             return new(QosStatus.Failed, "Qos_Unexpected");
+        }
+
+        void RestorePowerPlan(OmegaState state)
+        {
+            if (string.IsNullOrWhiteSpace(state.PowerPlan.OriginalSchemeGuid)) return;
+            runPowerCfg(["-setactive", state.PowerPlan.OriginalSchemeGuid!]);
+            Log.Write(Loc.Get("Revert_PowerRestored"));
+        }
+    }
+
+    private static OmegaState? ReadRevertState(Func<OmegaState> readState)
+    {
+        try { return readState(); }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            Log.Write(Loc.Get("Clean_Error", ex.Message));
+            return null;
         }
     }
 
