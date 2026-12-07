@@ -232,7 +232,8 @@ public class QosTests
     [Fact]
     public async Task PendingApplyRejectsOverlappingRestoreWithoutClearingItsBackup()
     {
-        var gate = new QosOperationGate();
+        using var fixture = new StateFixture();
+        var gate = new QosOperationGate(fixture.Path + ".qos.lock");
         using var backupSaved = new ManualResetEventSlim();
         using var finishApply = new ManualResetEventSlim();
         var registry = new SimulatedRegistry { Value = 20 };
@@ -265,12 +266,18 @@ public class QosTests
     [Fact]
     public void QosGateCannotBeReservedByAnExternalNamedMutex()
     {
+        using var fixture = new StateFixture();
+        VerifyNamedMutexDoesNotReserveQosGate(new QosOperationGate(fixture.Path + ".qos.lock"));
+    }
+
+    internal static void VerifyNamedMutexDoesNotReserveQosGate(QosOperationGate gate)
+    {
         using var mutex = new Mutex(true, @"Global\OmegaSolverV5_QosOperation", out bool created);
         try
         {
             Assert.True(created);
             QosResult result = default;
-            var worker = new Thread(() => result = OmegaState.QosGate.Run(false, () => new(QosStatus.Done)));
+            var worker = new Thread(() => result = gate.Run(false, () => new(QosStatus.Done)));
             worker.Start();
             Assert.True(worker.Join(TimeSpan.FromSeconds(10)));
             Assert.Equal(QosStatus.Done, result.Status);

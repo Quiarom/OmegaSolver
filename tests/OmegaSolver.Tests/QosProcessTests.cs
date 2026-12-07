@@ -131,6 +131,21 @@ public class QosProcessTests
 
     private static int Main(string[] args)
     {
+        if (args is ["--verify-production-qos-lock"])
+        {
+            using var identity = System.Security.Principal.WindowsIdentity.GetCurrent();
+            var principal = new System.Security.Principal.WindowsPrincipal(identity);
+            if (!principal.IsInRole(System.Security.Principal.WindowsBuiltInRole.Administrator))
+            {
+                Console.Error.WriteLine("Run this production-lock probe from an elevated terminal.");
+                return 1;
+            }
+
+            QosTests.VerifyNamedMutexDoesNotReserveQosGate(OmegaState.QosGate);
+            Console.WriteLine("Production QoS lock probe: PASS");
+            return 0;
+        }
+
         if (args is ["save-power", string path, string lockPath])
         {
             bool waiting;
