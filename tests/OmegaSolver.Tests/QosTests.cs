@@ -218,6 +218,41 @@ public class QosTests
         Assert.Equal(original, File.ReadAllText(fixture.Path));
     }
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void RevertUsesCachedBackupsOnlyWhenStateFileIsMissing(bool missing)
+    {
+        using var fixture = new StateFixture();
+        var original = new OmegaState();
+        original.PowerPlan.OriginalSchemeGuid = "cached-plan";
+        original.FastStartup.OriginalHibernationEnabled = true;
+        original.Services["bits"] = "Stopped";
+        original.Save(fixture.Path);
+        var cache = new OmegaState.CurrentState(fixture.Path);
+        Assert.Equal("cached-plan", cache.Value.PowerPlan.OriginalSchemeGuid);
+
+        if (missing)
+            File.Delete(fixture.Path);
+        else
+        {
+            var newer = new OmegaState();
+            newer.PowerPlan.OriginalSchemeGuid = "disk-plan";
+            newer.FastStartup.OriginalHibernationEnabled = false;
+            newer.Services["bits"] = "Running";
+            newer.Save(fixture.Path);
+        }
+
+        var commands = new List<string>();
+        string? serviceBackup = null;
+        var result = RepairOps.RevertChanges(cache.ReadForRevert, () => new(QosStatus.Done),
+            args => commands.Add(string.Join(" ", args)), state => serviceBackup = state.Services["bits"]);
+
+        Assert.Equal(QosStatus.Done, result.Status);
+        Assert.Equal(missing ? new[] { "-setactive cached-plan", "-h on" } : ["-setactive disk-plan"], commands);
+        Assert.Equal(missing ? "Stopped" : "Running", serviceBackup);
+    }
+
     [Fact]
     public void FirstReadCanRetryAfterLockTimeoutWithoutLosingBackups()
     {

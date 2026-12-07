@@ -235,7 +235,11 @@ public sealed class OmegaState
         internal OmegaState ReadForRevert()
         {
             lock (SaveGate)
-                return ReadWithLock(path, protectedLocation, ReadMode.RequireReadable);
+            {
+                using var lease = LockState(path, protectedLocation);
+                var latest = ReadState(path, out bool missing, ReadMode.RequireReadable);
+                return missing ? _value ?? latest : latest;
+            }
         }
 
         internal OmegaState Value
