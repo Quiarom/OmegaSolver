@@ -64,6 +64,17 @@ public sealed class OmegaState
     private static readonly object SaveGate = new();
     internal static QosOperationGate QosGate { get; } = new();
 
+    private sealed class StateDocument
+    {
+        public int Version { get; init; } = 1;
+        public string? SavedAt { get; init; }
+        public PowerPlanState? PowerPlan { get; init; }
+        public FastStartupState? FastStartup { get; init; }
+        [JsonConverter(typeof(QosStateConverter))]
+        public QosState QoS { get; init; } = new();
+        public Dictionary<string, string?>? Services { get; init; }
+    }
+
     private sealed class QosStateConverter : JsonConverter<QosState>
     {
         public override bool HandleNull => true;
@@ -101,20 +112,26 @@ public sealed class OmegaState
     {
         try
         {
-            var loaded = JsonSerializer.Deserialize<OmegaState>(File.ReadAllText(path), Options);
+            var loaded = JsonSerializer.Deserialize<StateDocument>(File.ReadAllText(path), Options);
             if (loaded is not null && loaded.Version == 1 && loaded.QoS is not null)
             {
-                loaded.PowerPlan ??= backupFallback?.PowerPlan ?? new();
-                loaded.FastStartup ??= backupFallback?.FastStartup ?? new();
-                loaded.Services ??= backupFallback is null
+                var services = loaded.Services ?? (backupFallback is null
                     ? new(StringComparer.OrdinalIgnoreCase)
-                    : new(backupFallback.Services, backupFallback.Services.Comparer);
+                    : new(backupFallback.Services, backupFallback.Services.Comparer));
                 foreach (string name in ServiceNames)
                 {
-                    if (!loaded.Services.ContainsKey(name)) loaded.Services[name] = null;
+                    services.TryAdd(name, null);
                 }
                 status = ReadStatus.Loaded;
-                return loaded;
+                return new OmegaState
+                {
+                    Version = loaded.Version,
+                    SavedAt = loaded.SavedAt,
+                    PowerPlan = loaded.PowerPlan ?? backupFallback?.PowerPlan ?? new(),
+                    FastStartup = loaded.FastStartup ?? backupFallback?.FastStartup ?? new(),
+                    QoS = loaded.QoS,
+                    Services = services
+                };
             }
         }
         catch (Exception ex) when (ex is FileNotFoundException or DirectoryNotFoundException)

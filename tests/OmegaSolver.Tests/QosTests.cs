@@ -326,6 +326,58 @@ public class QosTests
         Assert.Equal("Running", rebuilt.Services["FontCache"]);
     }
 
+    [Theory]
+    [InlineData("{\"Version\":1,\"QoS\":{}}", true)]
+    [InlineData("{\"Version\":1,\"QoS\":{},\"PowerPlan\":{},\"FastStartup\":{},\"Services\":{}}", false)]
+    public void RevertDistinguishesOmittedSectionsFromExplicitEmptySections(string json, bool useCached)
+    {
+        using var fixture = new StateFixture();
+        var original = new OmegaState();
+        original.PowerPlan.OriginalSchemeGuid = "cached-plan";
+        original.FastStartup.OriginalHibernationEnabled = true;
+        original.Services["bits"] = "Stopped";
+        original.SaveState(fixture.Path);
+        var cache = new OmegaState.CurrentState(fixture.Path);
+        Assert.Equal("cached-plan", cache.Value.PowerPlan.OriginalSchemeGuid);
+        File.WriteAllText(fixture.Path, json);
+
+        var commands = new List<string>();
+        string? bitsBackup = null;
+        var result = RepairOps.RevertChanges(cache.ReadForRevert, () => new(QosStatus.Done),
+            args => commands.Add(string.Join(" ", args)), state => bitsBackup = state.Services["bits"]);
+
+        Assert.Equal(QosStatus.Done, result.Status);
+        Assert.Equal(useCached ? new[] { "-setactive cached-plan", "-h on" } : [], commands);
+        Assert.Equal(useCached ? "Stopped" : null, bitsBackup);
+    }
+
+    [Fact]
+    public void MissingFileRebuildPreservesBackupsAfterReadingOmittedSections()
+    {
+        using var fixture = new StateFixture();
+        var original = new OmegaState();
+        original.PowerPlan.OriginalSchemeGuid = "cached-plan";
+        original.FastStartup.OriginalHibernationEnabled = true;
+        original.FastStartup.OriginalHiberbootEnabled = 1;
+        original.Services["bits"] = "Stopped";
+        original.SaveState(fixture.Path);
+        var cache = new OmegaState.CurrentState(fixture.Path);
+        var cached = cache.Value;
+        File.WriteAllText(fixture.Path, """{"Version":1,"QoS":{}}""");
+
+        _ = cache.ReadQosForOperation();
+        File.Delete(fixture.Path);
+        cached.SaveQosState(new QosState { OriginalValueCaptured = true, OriginalValueExists = true, OriginalValue = 20 },
+            fixture.Path);
+
+        var rebuilt = OmegaState.Load(fixture.Path);
+        Assert.Equal("cached-plan", rebuilt.PowerPlan.OriginalSchemeGuid);
+        Assert.True(rebuilt.FastStartup.OriginalHibernationEnabled);
+        Assert.Equal(1, rebuilt.FastStartup.OriginalHiberbootEnabled);
+        Assert.Equal("Stopped", rebuilt.Services["bits"]);
+        Assert.Equal(20, rebuilt.QoS.OriginalValue);
+    }
+
     [Fact]
     public void FirstReadCanRetryAfterLockTimeoutWithoutLosingBackups()
     {
