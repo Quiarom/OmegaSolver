@@ -395,6 +395,30 @@ public class QosTests
         Assert.Equal(20, persisted.QoS.OriginalValue);
     }
 
+    [Fact]
+    public void QosSaveRestoresCachedUnrelatedBackupsWhenStateFileDisappears()
+    {
+        using var fixture = new StateFixture();
+        var state = new OmegaState();
+        state.PowerPlan.OriginalSchemeGuid = "cached-power-backup";
+        state.FastStartup.OriginalHibernationEnabled = true;
+        state.FastStartup.OriginalHiberbootEnabled = 1;
+        state.Services["bits"] = "Running";
+        state.Save(fixture.Path);
+        var cached = OmegaState.Load(fixture.Path);
+        File.Delete(fixture.Path);
+
+        cached.SaveQosState(new QosState { OriginalValueCaptured = true, OriginalValueExists = true, OriginalValue = 20 },
+            fixture.Path);
+
+        var persisted = OmegaState.Load(fixture.Path);
+        Assert.Equal("cached-power-backup", persisted.PowerPlan.OriginalSchemeGuid);
+        Assert.True(persisted.FastStartup.OriginalHibernationEnabled);
+        Assert.Equal(1, persisted.FastStartup.OriginalHiberbootEnabled);
+        Assert.Equal("Running", persisted.Services["bits"]);
+        Assert.Equal(20, persisted.QoS.OriginalValue);
+    }
+
     private sealed class StateFixture : IDisposable
     {
         private readonly DirectoryInfo _directory = Directory.CreateTempSubdirectory("omegasolver-qos-");

@@ -261,9 +261,15 @@ public sealed class OmegaState
         lock (SaveGate)
         {
             using var lease = LockState(path, protectedLocation);
-            var latest = ReadState(path, out _);
+            var latest = ReadState(path, out bool missing);
             if (latest.QoS.BackupUnreadable)
                 throw new IOException("No se pudo leer el respaldo de QoS.");
+            if (missing)
+            {
+                latest.PowerPlan = PowerPlan;
+                latest.FastStartup = FastStartup;
+                latest.Services = Services;
+            }
             latest.QoS = snapshot;
             latest.SaveState(path, write);
             QoS = snapshot;
