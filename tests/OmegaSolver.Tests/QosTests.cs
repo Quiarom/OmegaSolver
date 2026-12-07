@@ -77,11 +77,10 @@ public class QosTests
         var state = new OmegaState.CurrentState(fixture.Path).Value;
         string activePlan = "cancelled-attempt";
         using (File.Open(fixture.Path + ".lock", FileMode.Open, FileAccess.ReadWrite, FileShare.None))
-            Assert.Throws<IOException>(() => state.SaveBeforePowerPlanChange(() => activePlan,
-                candidate => candidate.Save(fixture.Path)));
+            Assert.Throws<IOException>(() => state.SaveBeforePowerPlanChange(() => activePlan, fixture.Path));
 
         activePlan = "active-at-retry";
-        state.SaveBeforePowerPlanChange(() => activePlan, candidate => candidate.Save(fixture.Path));
+        state.SaveBeforePowerPlanChange(() => activePlan, fixture.Path);
 
         Assert.Equal("active-at-retry", OmegaState.Load(fixture.Path).PowerPlan.OriginalSchemeGuid);
     }
@@ -93,9 +92,9 @@ public class QosTests
         var state = new OmegaState();
         state.Services["bits"] = "Stopped";
         Assert.Throws<IOException>(() => state.SaveBeforeDeepClean(() => true, () => 1, _ => "Running",
-            _ => throw new IOException("Simulated save failure.")));
+            fixture.Path, write: (_, _) => throw new IOException("Simulated save failure.")));
 
-        state.SaveBeforeDeepClean(() => false, () => 0, _ => "Paused", candidate => candidate.Save(fixture.Path));
+        state.SaveBeforeDeepClean(() => false, () => 0, _ => "Paused", fixture.Path);
 
         var persisted = OmegaState.Load(fixture.Path);
         Assert.False(persisted.FastStartup.OriginalHibernationEnabled);

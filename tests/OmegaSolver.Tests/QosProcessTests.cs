@@ -157,6 +157,44 @@ public class QosProcessTests
         finally { directory.Delete(recursive: true); }
     }
 
+    [Fact]
+    public async Task StaleCleanupProcessDoesNotEraseNewerPowerBackup()
+    {
+        var directory = Directory.CreateTempSubdirectory("omegasolver-cleanup-save-");
+        string path = Path.Combine(directory.FullName, "reversible-state.json");
+        try
+        {
+            new OmegaState().SaveState(path);
+            using var child = StartChild("save-stale-cleanup", path);
+            try
+            {
+                Assert.Equal("cleanup-cache-ready", await child.StandardOutput.ReadLineAsync().WaitAsync(Timeout));
+                await child.StandardInput.WriteLineAsync("probe");
+                Assert.Equal("cleanup-probing", await child.StandardOutput.ReadLineAsync().WaitAsync(Timeout));
+                var power = OmegaState.Load(path);
+                power.SaveBeforePowerPlanChange(() => "original-power-plan", path);
+                Assert.Equal("original-power-plan", OmegaState.Load(path).PowerPlan.OriginalSchemeGuid);
+
+                await child.StandardInput.WriteLineAsync("save");
+                await child.WaitForExitAsync().WaitAsync(Timeout);
+                Assert.Equal(0, child.ExitCode);
+                var saved = OmegaState.Load(path);
+                Assert.True(saved.FastStartup.OriginalHibernationEnabled);
+                Assert.Equal("Stopped", saved.Services["FontCache"]);
+                Assert.Equal("original-power-plan", saved.PowerPlan.OriginalSchemeGuid);
+            }
+            finally
+            {
+                if (!child.HasExited)
+                {
+                    child.Kill();
+                    await child.WaitForExitAsync().WaitAsync(Timeout);
+                }
+            }
+        }
+        finally { directory.Delete(recursive: true); }
+    }
+
     private static Process StartChild(params string[] arguments)
     {
         var options = new ProcessStartInfo(Path.ChangeExtension(typeof(QosProcessTests).Assembly.Location, ".exe"))
@@ -172,6 +210,21 @@ public class QosProcessTests
 
     private static int Main(string[] args)
     {
+        if (args is ["save-stale-cleanup", string stalePath])
+        {
+            var cached = new OmegaState.CurrentState(stalePath).Value;
+            if (cached.PowerPlan.OriginalSchemeGuid is not null) return 1;
+            Console.WriteLine("cleanup-cache-ready");
+            if (Console.ReadLine() != "probe") return 1;
+            cached.SaveBeforeDeepClean(() =>
+            {
+                Console.WriteLine("cleanup-probing");
+                if (Console.ReadLine() != "save") throw new InvalidOperationException("The parent did not release the capture.");
+                return true;
+            }, () => 1, _ => "Stopped", stalePath);
+            return 0;
+        }
+
         if (args is ["save-cleanup", string cleanupPath])
         {
             if (Console.ReadLine() != "save") return 1;

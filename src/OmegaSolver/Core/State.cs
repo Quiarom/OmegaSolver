@@ -62,7 +62,6 @@ public sealed class OmegaState
         PropertyNameCaseInsensitive = true
     };
     private static readonly object SaveGate = new();
-    private static readonly object CaptureGate = new();
     internal static QosOperationGate QosGate { get; } = new();
 
     private sealed class QosStateConverter : JsonConverter<QosState>
@@ -139,15 +138,11 @@ public sealed class OmegaState
         return new OmegaState { QoS = new QosState { BackupUnreadable = true } };
     }
 
-    public void Save() => Save(PathFile, protectedLocation: true);
-
-    internal void Save(string path) => Save(path, protectedLocation: false);
-
-    private void Save(string path, bool protectedLocation)
+    internal void Save(string path)
     {
         lock (SaveGate)
         {
-            using var lease = LockState(path, protectedLocation);
+            using var lease = LockState(path, protectedLocation: false);
             var saved = ReadState(path, out var status).QoS;
             if ((status == ReadStatus.Loaded && !saved.BackupUnreadable) || !QoS.HasBackup)
                 QoS = saved;
@@ -259,91 +254,118 @@ public sealed class OmegaState
     }
 
     public void SaveBeforeDeepClean() => SaveBeforeDeepClean(SystemTools.HibernationEnabled,
-        SystemTools.HiberbootEnabled, SystemTools.ServiceStatus, state => state.Save());
+        SystemTools.HiberbootEnabled, SystemTools.ServiceStatus, PathFile, protectedLocation: true);
 
     internal void SaveBeforeDeepClean(Func<bool> hibernationEnabled, Func<int?> hiberbootEnabled,
-        Func<string, string?> serviceStatus, Action<OmegaState> save)
+        Func<string, string?> serviceStatus, string path, bool protectedLocation = false,
+        Action<string, string>? write = null)
     {
-        lock (CaptureGate)
+        var baseline = ReadCaptureBaseline(path, protectedLocation);
+        bool hibernation = baseline.FastStartup.OriginalHibernationEnabled ?? hibernationEnabled();
+        int? hiberboot = baseline.FastStartup.OriginalHiberbootEnabled ?? hiberbootEnabled();
+        var services = new Dictionary<string, string?>(baseline.Services, baseline.Services.Comparer);
+        foreach (string name in ServiceNames)
         {
-            var fastStartup = new FastStartupState
+            if (services.TryGetValue(name, out var existing) && existing is not null) continue;
+            services[name] = serviceStatus(name);
+        }
+
+        SaveCapturedState(path, protectedLocation, latest =>
+        {
+            latest.FastStartup = new FastStartupState
             {
-                OriginalHibernationEnabled = FastStartup.OriginalHibernationEnabled ?? hibernationEnabled(),
-                OriginalHiberbootEnabled = FastStartup.OriginalHiberbootEnabled ?? hiberbootEnabled()
+                OriginalHibernationEnabled = latest.FastStartup.OriginalHibernationEnabled ?? hibernation,
+                OriginalHiberbootEnabled = latest.FastStartup.OriginalHiberbootEnabled ?? hiberboot
             };
-            var services = new Dictionary<string, string?>(Services, Services.Comparer);
+            var mergedServices = new Dictionary<string, string?>(latest.Services, latest.Services.Comparer);
             foreach (string name in ServiceNames)
             {
-                if (services.TryGetValue(name, out var existing) && existing is not null) continue;
-                services[name] = serviceStatus(name);
+                if (mergedServices.TryGetValue(name, out var existing) && existing is not null) continue;
+                mergedServices[name] = services[name];
             }
 
-            SaveCapturedState(save, fastStartup: fastStartup, services: services);
-        }
+            latest.Services = mergedServices;
+        }, write);
         Log.Write(Loc.Get("Log_ReversibleSaved"));
     }
 
     public void SaveBeforePowerPlanChange() =>
-        SaveBeforePowerPlanChange(SystemTools.ActivePowerScheme, state => state.Save());
+        SaveBeforePowerPlanChange(SystemTools.ActivePowerScheme, PathFile, protectedLocation: true);
 
-    internal void SaveBeforePowerPlanChange(Func<string?> activePowerScheme, Action<OmegaState> save)
+    internal void SaveBeforePowerPlanChange(Func<string?> activePowerScheme, string path, bool protectedLocation = false)
     {
-        lock (CaptureGate)
+        var baseline = ReadCaptureBaseline(path, protectedLocation);
+        string? observed = baseline.PowerPlan.OriginalSchemeGuid;
+        bool queried = string.IsNullOrWhiteSpace(observed);
+        if (queried) observed = activePowerScheme();
+
+        bool captured = false;
+        SaveCapturedState(path, protectedLocation, latest =>
         {
-            string? original = PowerPlan.OriginalSchemeGuid;
-            bool captured = false;
-            if (string.IsNullOrWhiteSpace(original) && activePowerScheme() is { } current)
+            string? original = latest.PowerPlan.OriginalSchemeGuid;
+            if (string.IsNullOrWhiteSpace(original))
             {
-                original = current;
-                captured = true;
+                original = observed;
+                captured = queried && original is not null;
             }
-            SaveCapturedState(save, powerPlan: new PowerPlanState { OriginalSchemeGuid = original });
-            if (captured)
-                Log.Write(Loc.Get("Log_OriginalPlan"));
-        }
+            latest.PowerPlan = new PowerPlanState { OriginalSchemeGuid = original };
+        });
+        if (captured)
+            Log.Write(Loc.Get("Log_OriginalPlan"));
     }
 
-    private void SaveCapturedState(Action<OmegaState> save, PowerPlanState? powerPlan = null,
-        FastStartupState? fastStartup = null, Dictionary<string, string?>? services = null)
+    private OmegaState ReadCaptureBaseline(string path, bool protectedLocation)
     {
         lock (SaveGate)
         {
-            var candidate = (OmegaState)MemberwiseClone();
-            if (powerPlan is not null) candidate.PowerPlan = powerPlan;
-            if (fastStartup is not null) candidate.FastStartup = fastStartup;
-            if (services is not null) candidate.Services = services;
+            using var lease = LockState(path, protectedLocation);
+            var latest = ReadState(path, out var status, ReadMode.RequireReadable, backupFallback: this);
+            if (status == ReadStatus.Missing)
+                return (OmegaState)MemberwiseClone();
 
-            save(candidate);
-
-            PowerPlan = candidate.PowerPlan;
-            FastStartup = candidate.FastStartup;
-            Services = candidate.Services;
-            QoS = candidate.QoS;
-            SavedAt = candidate.SavedAt;
+            RefreshNonQosBackups(latest);
+            if (!latest.QoS.BackupUnreadable || !QoS.HasBackup)
+                QoS = latest.QoS;
+            return latest;
         }
     }
+
+    private void SaveCapturedState(string path, bool protectedLocation, Action<OmegaState> capture,
+        Action<string, string>? write = null) =>
+        SaveBackup(path, protectedLocation, (latest, status) =>
+        {
+            if ((status == ReadStatus.Missing || latest.QoS.BackupUnreadable) && QoS.HasBackup)
+                latest.QoS = QoS;
+            capture(latest);
+        }, write);
 
     internal void SaveQosState(QosState snapshot) => SaveQosState(snapshot, PathFile, protectedLocation: true);
 
     internal void SaveQosState(QosState snapshot, string path, Action<string, string>? write = null) =>
         SaveQosState(snapshot, path, protectedLocation: false, write);
 
-    private void SaveQosState(QosState snapshot, string path, bool protectedLocation, Action<string, string>? write = null)
+    private void SaveQosState(QosState snapshot, string path, bool protectedLocation, Action<string, string>? write = null) =>
+        SaveBackup(path, protectedLocation, (latest, _) =>
+        {
+            if (latest.QoS.BackupUnreadable)
+                throw new IOException("No se pudo leer el respaldo de QoS.");
+            latest.QoS = snapshot;
+        }, write);
+
+    private void SaveBackup(string path, bool protectedLocation, Action<OmegaState, ReadStatus> update,
+        Action<string, string>? write)
     {
         lock (SaveGate)
         {
             using var lease = LockState(path, protectedLocation);
-            var latest = ReadState(path, out var status, backupFallback: this);
-            if (latest.QoS.BackupUnreadable)
-                throw new IOException("No se pudo leer el respaldo de QoS.");
+            var latest = ReadState(path, out var status, ReadMode.RequireReadable, backupFallback: this);
             if (status == ReadStatus.Missing)
-            {
                 latest.RefreshNonQosBackups(this);
-            }
-            latest.QoS = snapshot;
+
+            update(latest, status);
             latest.SaveState(path, write);
             RefreshNonQosBackups(latest);
-            QoS = snapshot;
+            QoS = latest.QoS;
         }
     }
 
