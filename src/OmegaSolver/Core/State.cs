@@ -92,6 +92,16 @@ public sealed class OmegaState
 
     internal static OmegaState Load(string path) => Load(path, protectedLocation: false);
 
+    internal static QosState ReadQosForOperation() => ReadQosForOperation(PathFile, protectedLocation: true);
+
+    internal static QosState ReadQosForOperation(string path) => ReadQosForOperation(path, protectedLocation: false);
+
+    private static QosState ReadQosForOperation(string path, bool protectedLocation)
+    {
+        lock (SaveGate)
+            return ReadWithLock(path, protectedLocation, ReadMode.RetryableIo).QoS;
+    }
+
     private static OmegaState Load(string path, bool protectedLocation)
     {
         try
@@ -106,13 +116,15 @@ public sealed class OmegaState
         }
     }
 
-    private static OmegaState ReadWithLock(string path, bool protectedLocation, bool requireReadable = false)
+    private enum ReadMode { Lenient, RequireReadable, RetryableIo }
+
+    private static OmegaState ReadWithLock(string path, bool protectedLocation, ReadMode mode = ReadMode.Lenient)
     {
         using var lease = LockState(path, protectedLocation);
-        return ReadState(path, out _, requireReadable);
+        return ReadState(path, out _, mode);
     }
 
-    private static OmegaState ReadState(string path, out bool missing, bool requireReadable = false,
+    private static OmegaState ReadState(string path, out bool missing, ReadMode mode = ReadMode.Lenient,
         OmegaState? backupFallback = null)
     {
         missing = false;
@@ -136,13 +148,17 @@ public sealed class OmegaState
             missing = true;
             return new OmegaState();
         }
+        catch (IOException) when (mode == ReadMode.RetryableIo)
+        {
+            throw;
+        }
         catch (Exception ex)
         {
-            if (requireReadable)
+            if (mode == ReadMode.RequireReadable)
                 throw new IOException("No se pudo leer el estado reversible.", ex);
             Log.Write("No se pudo leer reversible-state.json: " + ex.Message);
         }
-        if (requireReadable)
+        if (mode == ReadMode.RequireReadable)
             throw new IOException("El estado reversible no tiene un formato válido.");
         return new OmegaState { QoS = new QosState { BackupUnreadable = true } };
     }
@@ -219,7 +235,7 @@ public sealed class OmegaState
             get
             {
                 lock (SaveGate)
-                    return _value ??= ReadWithLock(path, protectedLocation, requireReadable: true);
+                    return _value ??= ReadWithLock(path, protectedLocation, ReadMode.RequireReadable);
             }
             set
             {

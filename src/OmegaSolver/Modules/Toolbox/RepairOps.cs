@@ -332,7 +332,7 @@ public static class RepairOps
         new(new QosRegistry(Registry.LocalMachine, QosRegistry.Subkey), state.SaveQosState, LogQosError);
 
     private static QosResult RunQos(bool restoring) => RunQos(restoring, OmegaState.QosGate,
-        () => OmegaState.Current, () => OmegaState.Load().QoS, QosWork);
+        () => OmegaState.Current, OmegaState.ReadQosForOperation, QosWork);
 
     internal static QosResult RunQos(bool restoring, QosOperationGate gate, Func<OmegaState> current,
         Func<QosState> readQos, Func<OmegaState, QosOperation> createOperation)
@@ -341,13 +341,8 @@ public static class RepairOps
         {
             return gate.Run(restoring, () =>
             {
-                OmegaState state;
-                try { state = current(); }
-                catch (IOException ex) when (ex.InnerException is null or IOException)
-                {
-                    state = current();
-                }
-                var saved = readQos();
+                var state = RetryStateRead(current);
+                var saved = RetryStateRead(readQos);
                 var operation = createOperation(state);
                 return restoring ? operation.Restore(saved) : operation.Apply(saved);
             });
@@ -356,6 +351,15 @@ public static class RepairOps
         {
             LogQosError(ex);
             return new(restoring ? QosStatus.Partial : QosStatus.Failed, "Qos_Unexpected");
+        }
+    }
+
+    private static T RetryStateRead<T>(Func<T> read)
+    {
+        try { return read(); }
+        catch (IOException ex) when (ex.InnerException is null or IOException)
+        {
+            return read();
         }
     }
 

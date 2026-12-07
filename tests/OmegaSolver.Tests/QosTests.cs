@@ -41,6 +41,35 @@ public class QosTests
     }
 
     [Fact]
+    public void QosRetriesTransientDiskReadWithWarmCache()
+    {
+        using var fixture = new StateFixture();
+        var original = new OmegaState
+        {
+            QoS = new QosState { OriginalValueCaptured = true, OriginalValueExists = true, OriginalValue = 20 }
+        };
+        original.SaveState(fixture.Path);
+        var cached = new OmegaState.CurrentState(fixture.Path).Value;
+        using var file = File.Open(fixture.Path, FileMode.Open, FileAccess.ReadWrite, FileShare.None);
+        var registry = new SimulatedRegistry { Value = 0 };
+        var gate = new QosOperationGate(fixture.Path + ".qos.lock");
+        int reads = 0;
+
+        var result = RepairOps.RunQos(true, gate, () => cached, () =>
+        {
+            reads++;
+            try { return OmegaState.ReadQosForOperation(fixture.Path); }
+            finally { file.Dispose(); }
+        }, state => new QosOperation(registry, snapshot => state.SaveQosState(snapshot, fixture.Path), _ => { }));
+
+        Assert.Equal(new QosResult(QosStatus.Done, "Revert_QoSRestored"), result);
+        Assert.Equal(2, reads);
+        Assert.Equal(20, registry.Value);
+        Assert.Equal(1, registry.Writes);
+        Assert.False(OmegaState.Load(fixture.Path).QoS.OriginalValueCaptured);
+    }
+
+    [Fact]
     public void PowerPlanRetryRecapturesAfterFailedBackupSave()
     {
         using var fixture = new StateFixture();
