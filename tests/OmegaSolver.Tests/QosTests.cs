@@ -49,7 +49,8 @@ public class QosTests
             QoS = new QosState { OriginalValueCaptured = true, OriginalValueExists = true, OriginalValue = 20 }
         };
         original.SaveState(fixture.Path);
-        var cached = new OmegaState.CurrentState(fixture.Path).Value;
+        var current = new OmegaState.CurrentState(fixture.Path);
+        var cached = current.Value;
         using var file = File.Open(fixture.Path, FileMode.Open, FileAccess.ReadWrite, FileShare.None);
         var registry = new SimulatedRegistry { Value = 0 };
         var gate = new QosOperationGate(fixture.Path + ".qos.lock");
@@ -58,7 +59,7 @@ public class QosTests
         var result = RepairOps.RunQos(true, gate, () => cached, () =>
         {
             reads++;
-            try { return OmegaState.ReadQosForOperation(fixture.Path); }
+            try { return current.ReadQosForOperation(); }
             finally { file.Dispose(); }
         }, state => new QosOperation(registry, snapshot => state.SaveQosState(snapshot, fixture.Path), _ => { }));
 
@@ -277,6 +278,53 @@ public class QosTests
         Assert.Equal(busy, result);
         Assert.Equal(new[] { "-setactive cached-plan", "-h on" }, commands);
         Assert.Equal("Running", serviceBackup);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void LockedReadWithoutQosWriteRefreshesBackupsForMissingFileRebuild(bool readForRevert)
+    {
+        using var fixture = new StateFixture();
+        var old = new OmegaState { QoS = new QosState { OriginalValueCaptured = false } };
+        old.PowerPlan.OriginalSchemeGuid = "old-plan";
+        old.FastStartup.OriginalHibernationEnabled = false;
+        old.Services["FontCache"] = "Stopped";
+        old.SaveState(fixture.Path);
+        var cache = new OmegaState.CurrentState(fixture.Path);
+        var cached = cache.Value;
+        var registry = new SimulatedRegistry { Value = 20 };
+        var qos = new QosOperation(registry, next => cached.SaveQosState(next, fixture.Path), _ => { });
+
+        var newer = OmegaState.Load(fixture.Path);
+        newer.PowerPlan.OriginalSchemeGuid = "new-plan";
+        newer.FastStartup.OriginalHibernationEnabled = true;
+        newer.Services["FontCache"] = "Running";
+        newer.SaveState(fixture.Path);
+
+        if (readForRevert)
+        {
+            var commands = new List<string>();
+            string? serviceBackup = null;
+            var result = RepairOps.RevertChanges(cache.ReadForRevert, () => qos.Restore(OmegaState.Load(fixture.Path).QoS),
+                args => commands.Add(string.Join(" ", args)), state => serviceBackup = state.Services["FontCache"]);
+            Assert.Equal(new QosResult(QosStatus.Done), result);
+            Assert.Equal(new[] { "-setactive new-plan", "-h on" }, commands);
+            Assert.Equal("Running", serviceBackup);
+        }
+        else
+        {
+            Assert.Equal(new QosResult(QosStatus.Done), qos.Restore(cache.ReadQosForOperation()));
+        }
+
+        Assert.Equal(0, registry.Writes);
+
+        File.Delete(fixture.Path);
+        Assert.Equal(QosStatus.Done, qos.Apply(cache.ReadQosForOperation()).Status);
+        var rebuilt = OmegaState.Load(fixture.Path);
+        Assert.Equal("new-plan", rebuilt.PowerPlan.OriginalSchemeGuid);
+        Assert.True(rebuilt.FastStartup.OriginalHibernationEnabled);
+        Assert.Equal("Running", rebuilt.Services["FontCache"]);
     }
 
     [Fact]

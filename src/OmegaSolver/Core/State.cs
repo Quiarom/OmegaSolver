@@ -88,46 +88,18 @@ public sealed class OmegaState
 
     public static string PathFile => AppPaths.ReversibleStatePath;
 
-    public static OmegaState Load() => Load(PathFile, protectedLocation: true);
+    public static OmegaState Load() => Cached.Load();
 
-    internal static OmegaState Load(string path) => Load(path, protectedLocation: false);
+    internal static OmegaState Load(string path) => new CurrentState(path).Load();
 
-    internal static QosState ReadQosForOperation() => ReadQosForOperation(PathFile, protectedLocation: true);
-
-    internal static QosState ReadQosForOperation(string path) => ReadQosForOperation(path, protectedLocation: false);
-
-    private static QosState ReadQosForOperation(string path, bool protectedLocation)
-    {
-        lock (SaveGate)
-            return ReadWithLock(path, protectedLocation, ReadMode.RetryableIo).QoS;
-    }
-
-    private static OmegaState Load(string path, bool protectedLocation)
-    {
-        try
-        {
-            lock (SaveGate)
-                return ReadWithLock(path, protectedLocation);
-        }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
-        {
-            Log.Write("No se pudo leer reversible-state.json: " + ex.Message);
-            return new OmegaState { QoS = new QosState { BackupUnreadable = true } };
-        }
-    }
+    internal static QosState ReadQosForOperation() => Cached.ReadQosForOperation();
 
     private enum ReadMode { Lenient, RequireReadable, RetryableIo }
+    private enum ReadStatus { Loaded, Missing, Unreadable }
 
-    private static OmegaState ReadWithLock(string path, bool protectedLocation, ReadMode mode = ReadMode.Lenient)
-    {
-        using var lease = LockState(path, protectedLocation);
-        return ReadState(path, out _, mode);
-    }
-
-    private static OmegaState ReadState(string path, out bool missing, ReadMode mode = ReadMode.Lenient,
+    private static OmegaState ReadState(string path, out ReadStatus status, ReadMode mode = ReadMode.Lenient,
         OmegaState? backupFallback = null)
     {
-        missing = false;
         try
         {
             var loaded = JsonSerializer.Deserialize<OmegaState>(File.ReadAllText(path), Options);
@@ -142,12 +114,13 @@ public sealed class OmegaState
                 {
                     if (!loaded.Services.ContainsKey(name)) loaded.Services[name] = null;
                 }
+                status = ReadStatus.Loaded;
                 return loaded;
             }
         }
         catch (Exception ex) when (ex is FileNotFoundException or DirectoryNotFoundException)
         {
-            missing = true;
+            status = ReadStatus.Missing;
             return new OmegaState();
         }
         catch (IOException) when (mode == ReadMode.RetryableIo)
@@ -162,6 +135,7 @@ public sealed class OmegaState
         }
         if (mode == ReadMode.RequireReadable)
             throw new IOException("El estado reversible no tiene un formato válido.");
+        status = ReadStatus.Unreadable;
         return new OmegaState { QoS = new QosState { BackupUnreadable = true } };
     }
 
@@ -174,8 +148,8 @@ public sealed class OmegaState
         lock (SaveGate)
         {
             using var lease = LockState(path, protectedLocation);
-            var saved = ReadState(path, out bool missing).QoS;
-            if ((!missing && !saved.BackupUnreadable) || !QoS.HasBackup)
+            var saved = ReadState(path, out var status).QoS;
+            if ((status == ReadStatus.Loaded && !saved.BackupUnreadable) || !QoS.HasBackup)
                 QoS = saved;
             SaveState(path);
         }
@@ -234,13 +208,34 @@ public sealed class OmegaState
     {
         private OmegaState? _value;
 
-        internal OmegaState ReadForRevert()
+        internal OmegaState Load()
+        {
+            try { return ReadLatest(ReadMode.Lenient); }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                Log.Write("No se pudo leer reversible-state.json: " + ex.Message);
+                return new OmegaState { QoS = new QosState { BackupUnreadable = true } };
+            }
+        }
+
+        internal OmegaState ReadForRevert() => ReadLatest(ReadMode.RequireReadable, useCacheWhenMissing: true);
+
+        internal QosState ReadQosForOperation() => ReadLatest(ReadMode.RetryableIo).QoS;
+
+        private OmegaState ReadLatest(ReadMode mode, bool useCacheWhenMissing = false)
         {
             lock (SaveGate)
             {
                 using var lease = LockState(path, protectedLocation);
-                var latest = ReadState(path, out bool missing, ReadMode.RequireReadable, backupFallback: _value);
-                return missing ? _value ?? latest : latest;
+                var latest = ReadState(path, out var status, mode, backupFallback: _value);
+                if (status == ReadStatus.Loaded)
+                {
+                    var cached = _value ??= new();
+                    cached.RefreshNonQosBackups(latest);
+                    if (!latest.QoS.BackupUnreadable || !cached.QoS.HasBackup)
+                        cached.QoS = latest.QoS;
+                }
+                return status == ReadStatus.Missing && useCacheWhenMissing ? _value ?? latest : latest;
             }
         }
 
@@ -249,7 +244,11 @@ public sealed class OmegaState
             get
             {
                 lock (SaveGate)
-                    return _value ??= ReadWithLock(path, protectedLocation, ReadMode.RequireReadable);
+                {
+                    if (_value is null)
+                        _value = ReadLatest(ReadMode.RequireReadable, useCacheWhenMissing: true);
+                    return _value;
+                }
             }
             set
             {
@@ -334,23 +333,26 @@ public sealed class OmegaState
         lock (SaveGate)
         {
             using var lease = LockState(path, protectedLocation);
-            var latest = ReadState(path, out bool missing, backupFallback: this);
+            var latest = ReadState(path, out var status, backupFallback: this);
             if (latest.QoS.BackupUnreadable)
                 throw new IOException("No se pudo leer el respaldo de QoS.");
-            if (missing)
+            if (status == ReadStatus.Missing)
             {
-                latest.PowerPlan = PowerPlan;
-                latest.FastStartup = FastStartup;
-                latest.Services = Services;
+                latest.RefreshNonQosBackups(this);
             }
             latest.QoS = snapshot;
             latest.SaveState(path, write);
-            PowerPlan = latest.PowerPlan;
-            FastStartup = latest.FastStartup;
-            Services = latest.Services;
+            RefreshNonQosBackups(latest);
             QoS = snapshot;
-            SavedAt = latest.SavedAt;
         }
+    }
+
+    private void RefreshNonQosBackups(OmegaState latest)
+    {
+        PowerPlan = latest.PowerPlan;
+        FastStartup = latest.FastStartup;
+        Services = latest.Services;
+        SavedAt = latest.SavedAt;
     }
 
     public static void RestoreServices() => RestoreServices(() => Current.Services);
