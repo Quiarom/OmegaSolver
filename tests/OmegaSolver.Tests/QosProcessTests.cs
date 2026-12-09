@@ -1,6 +1,7 @@
 using System.Diagnostics;
 using Microsoft.Win32;
 using OmegaSolver.Core;
+using OmegaSolver.Modules.Toolbox;
 using Xunit;
 
 namespace OmegaSolver.Tests;
@@ -116,6 +117,84 @@ public class QosProcessTests
         }
     }
 
+    [Fact]
+    public async Task RevertReadsCleanupBackupSavedByAnotherProcessDuringQos()
+    {
+        var directory = Directory.CreateTempSubdirectory("omegasolver-revert-snapshot-");
+        string path = Path.Combine(directory.FullName, "reversible-state.json");
+        try
+        {
+            new OmegaState().Save(path);
+            var cache = new OmegaState.CurrentState(path);
+            var cached = cache.Value;
+            var commands = new List<string>();
+            string? serviceBackup = null;
+            using var child = StartChild("save-cleanup", path);
+            try
+            {
+                var result = RepairOps.RevertChanges(cache.ReadForRevert, () =>
+                {
+                    child.StandardInput.WriteLine("save");
+                    child.WaitForExitAsync().WaitAsync(Timeout).GetAwaiter().GetResult();
+                    cached.SaveQosState(new QosState { OriginalValueCaptured = false }, path);
+                    return new(QosStatus.Done);
+                }, args => commands.Add(string.Join(" ", args)), state => serviceBackup = state.Services["bits"]);
+
+                Assert.Equal(0, child.ExitCode);
+                Assert.Equal(QosStatus.Done, result.Status);
+                Assert.Equal(new[] { "-h on" }, commands);
+                Assert.Equal("Stopped", serviceBackup);
+            }
+            finally
+            {
+                if (!child.HasExited)
+                {
+                    child.Kill();
+                    await child.WaitForExitAsync().WaitAsync(Timeout);
+                }
+            }
+        }
+        finally { directory.Delete(recursive: true); }
+    }
+
+    [Fact]
+    public async Task StaleCleanupProcessDoesNotEraseNewerPowerBackup()
+    {
+        var directory = Directory.CreateTempSubdirectory("omegasolver-cleanup-save-");
+        string path = Path.Combine(directory.FullName, "reversible-state.json");
+        try
+        {
+            new OmegaState().SaveState(path);
+            using var child = StartChild("save-stale-cleanup", path);
+            try
+            {
+                Assert.Equal("cleanup-cache-ready", await child.StandardOutput.ReadLineAsync().WaitAsync(Timeout));
+                await child.StandardInput.WriteLineAsync("probe");
+                Assert.Equal("cleanup-probing", await child.StandardOutput.ReadLineAsync().WaitAsync(Timeout));
+                var power = OmegaState.Load(path);
+                power.SaveBeforePowerPlanChange(() => "original-power-plan", path);
+                Assert.Equal("original-power-plan", OmegaState.Load(path).PowerPlan.OriginalSchemeGuid);
+
+                await child.StandardInput.WriteLineAsync("save");
+                await child.WaitForExitAsync().WaitAsync(Timeout);
+                Assert.Equal(0, child.ExitCode);
+                var saved = OmegaState.Load(path);
+                Assert.True(saved.FastStartup.OriginalHibernationEnabled);
+                Assert.Equal("Stopped", saved.Services["FontCache"]);
+                Assert.Equal("original-power-plan", saved.PowerPlan.OriginalSchemeGuid);
+            }
+            finally
+            {
+                if (!child.HasExited)
+                {
+                    child.Kill();
+                    await child.WaitForExitAsync().WaitAsync(Timeout);
+                }
+            }
+        }
+        finally { directory.Delete(recursive: true); }
+    }
+
     private static Process StartChild(params string[] arguments)
     {
         var options = new ProcessStartInfo(Path.ChangeExtension(typeof(QosProcessTests).Assembly.Location, ".exe"))
@@ -131,6 +210,46 @@ public class QosProcessTests
 
     private static int Main(string[] args)
     {
+        if (args is ["save-stale-cleanup", string stalePath])
+        {
+            var cached = new OmegaState.CurrentState(stalePath).Value;
+            if (cached.PowerPlan.OriginalSchemeGuid is not null) return 1;
+            Console.WriteLine("cleanup-cache-ready");
+            if (Console.ReadLine() != "probe") return 1;
+            cached.SaveBeforeDeepClean(() =>
+            {
+                Console.WriteLine("cleanup-probing");
+                if (Console.ReadLine() != "save") throw new InvalidOperationException("The parent did not release the capture.");
+                return true;
+            }, () => 1, _ => "Stopped", stalePath);
+            return 0;
+        }
+
+        if (args is ["save-cleanup", string cleanupPath])
+        {
+            if (Console.ReadLine() != "save") return 1;
+            var state = OmegaState.Load(cleanupPath);
+            state.FastStartup.OriginalHibernationEnabled = true;
+            state.Services["bits"] = "Stopped";
+            state.Save(cleanupPath);
+            return 0;
+        }
+
+        if (args is ["--verify-production-qos-lock"])
+        {
+            using var identity = System.Security.Principal.WindowsIdentity.GetCurrent();
+            var principal = new System.Security.Principal.WindowsPrincipal(identity);
+            if (!principal.IsInRole(System.Security.Principal.WindowsBuiltInRole.Administrator))
+            {
+                Console.Error.WriteLine("Run this production-lock probe from an elevated terminal.");
+                return 1;
+            }
+
+            QosTests.VerifyNamedMutexDoesNotReserveQosGate(OmegaState.QosGate);
+            Console.WriteLine("Production QoS lock probe: PASS");
+            return 0;
+        }
+
         if (args is ["save-power", string path, string lockPath])
         {
             bool waiting;

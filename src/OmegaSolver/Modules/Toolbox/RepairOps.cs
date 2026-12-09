@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using System.Globalization;
+using System.IO;
 using System.Text;
 using System.Windows;
 using Microsoft.Win32;
@@ -271,27 +272,29 @@ public static class RepairOps
         ShowQosResult(owner, title, result);
     }
 
-    private static QosResult RevertChanges()
+    private static QosResult RevertChanges() => RevertChanges(OmegaState.ReadForRevert,
+        () => RunQos(restoring: true), args => SystemTools.Hidden("powercfg.exe", args),
+        state => state.RestoreSavedServices());
+
+    internal static QosResult RevertChanges(Func<OmegaState> readState, Func<QosResult> restoreQos,
+        Action<string[]> runPowerCfg, Action<OmegaState.RevertSnapshot> restoreServices)
     {
         Log.Write(Loc.Get("Revert_Start"));
         try
         {
-            var state = OmegaState.Current;
-            if (!string.IsNullOrWhiteSpace(state.PowerPlan.OriginalSchemeGuid))
-            {
-                SystemTools.Hidden("powercfg.exe", "-setactive", state.PowerPlan.OriginalSchemeGuid!);
-                Log.Write(Loc.Get("Revert_PowerRestored"));
-            }
+            var result = restoreQos();
+            var state = ReadRevertState(readState) ?? ReadRevertState(readState);
+            if (state is null)
+                return result.Status == QosStatus.Done ? new(QosStatus.Partial, "Qos_Unexpected") : result;
 
-            var result = RunQos(restoring: true);
-
-            if (state.FastStartup.OriginalHibernationEnabled == true)
+            RestorePowerPlan(state);
+            if (state.OriginalHibernationEnabled == true)
             {
-                SystemTools.Hidden("powercfg.exe", "-h", "on");
+                runPowerCfg(["-h", "on"]);
                 Log.Write(Loc.Get("Revert_Hibernation"));
             }
 
-            OmegaState.RestoreServices();
+            restoreServices(state);
             return result;
         }
         catch (Exception ex)
@@ -299,20 +302,41 @@ public static class RepairOps
             Log.Write(Loc.Get("Clean_Error", ex.Message));
             return new(QosStatus.Failed, "Qos_Unexpected");
         }
+
+        void RestorePowerPlan(OmegaState.RevertSnapshot state)
+        {
+            if (string.IsNullOrWhiteSpace(state.OriginalSchemeGuid)) return;
+            runPowerCfg(["-setactive", state.OriginalSchemeGuid]);
+            Log.Write(Loc.Get("Revert_PowerRestored"));
+        }
+    }
+
+    private static OmegaState.RevertSnapshot? ReadRevertState(Func<OmegaState> readState)
+    {
+        try { return readState().SnapshotForRevert(); }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            Log.Write(Loc.Get("Clean_Error", ex.Message));
+            return null;
+        }
     }
 
     private static QosOperation QosWork(OmegaState state) =>
         new(new QosRegistry(Registry.LocalMachine, QosRegistry.Subkey), state.SaveQosState, LogQosError);
 
-    private static QosResult RunQos(bool restoring)
+    private static QosResult RunQos(bool restoring) => RunQos(restoring, OmegaState.QosGate,
+        () => OmegaState.Current, OmegaState.ReadQosForOperation, QosWork);
+
+    internal static QosResult RunQos(bool restoring, QosOperationGate gate, Func<OmegaState> current,
+        Func<QosState> readQos, Func<OmegaState, QosOperation> createOperation)
     {
         try
         {
-            return OmegaState.QosGate.Run(restoring, () =>
+            return gate.Run(restoring, () =>
             {
-                var state = OmegaState.Current;
-                var saved = OmegaState.Load().QoS;
-                var operation = QosWork(state);
+                var state = RetryStateRead(current);
+                var saved = RetryStateRead(readQos);
+                var operation = createOperation(state);
                 return restoring ? operation.Restore(saved) : operation.Apply(saved);
             });
         }
@@ -320,6 +344,15 @@ public static class RepairOps
         {
             LogQosError(ex);
             return new(restoring ? QosStatus.Partial : QosStatus.Failed, "Qos_Unexpected");
+        }
+    }
+
+    private static T RetryStateRead<T>(Func<T> read)
+    {
+        try { return read(); }
+        catch (IOException ex) when (ex.InnerException is null or IOException)
+        {
+            return read();
         }
     }
 
