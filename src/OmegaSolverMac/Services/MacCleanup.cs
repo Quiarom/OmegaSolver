@@ -730,7 +730,7 @@ public static class MacCleanup
         progress?.Report(label + " (" + root + "): " + SvcUtil.L3(
             "La limpieza puede borrar archivos que no aparecen en la vista previa.",
             "Cleanup may delete files not shown in the preview.",
-            "A limpeza pode apagar arquivos que não aparecem na prévia.");
+            "A limpeza pode apagar arquivos que não aparecem na prévia."));
         var r = await MacShell.RunElevatedAsync(BuildElevatedCleanupCommand(mode), null, ct).ConfigureAwait(false);
         var fields = r.Output.Trim().Split(' ');
         if (r.Success && fields is ["OMEGA", var fileCount, var byteCount, var skippedCount] &&
