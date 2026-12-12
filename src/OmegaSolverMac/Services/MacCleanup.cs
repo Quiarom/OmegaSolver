@@ -41,10 +41,11 @@ public static class MacCleanup
         public uint Common, Volume, Directory, File, Fork;
     }
 
-    [StructLayout(LayoutKind.Sequential)]
+    [StructLayout(LayoutKind.Sequential, Pack = 4)]
     private struct MacIdentity
     {
         public uint Length;
+        public uint ReturnedCommon, ReturnedVolume, ReturnedDirectory, ReturnedFile, ReturnedFork;
         public uint Device;
         public long BirthSeconds, BirthNanoseconds;
         public ulong FileId;
@@ -56,15 +57,18 @@ public static class MacCleanup
 
     private static (ulong Device, ulong Id, long BirthSeconds, long BirthFraction) ReadMacIdentity(string path)
     {
-        const uint AttrCmnDevId = 0x00000002, AttrCmnCrTime = 0x00000200, AttrCmnFileId = 0x02000000;
-        const nuint FsOptNoFollow = 0x00000001;
-        var attributes = new MacAttributeList { BitmapCount = 5, Common = AttrCmnDevId | AttrCmnCrTime | AttrCmnFileId };
+        const uint AttrCmnDevId = 0x00000002, AttrCmnCrTime = 0x00000200, AttrCmnFileId = 0x02000000,
+            AttrCmnReturnedAttrs = 0x80000000;
+        const uint required = AttrCmnDevId | AttrCmnFileId;
+        const nuint FsOptNoFollow = 0x00000001, FsOptPackInvalAttrs = 0x00000008;
+        var attributes = new MacAttributeList { BitmapCount = 5, Common = required | AttrCmnCrTime | AttrCmnReturnedAttrs };
         var size = (nuint)Marshal.SizeOf<MacIdentity>();
-        if (GetMacAttributes(path, ref attributes, out var identity, size, FsOptNoFollow) != 0)
+        if (GetMacAttributes(path, ref attributes, out var identity, size, FsOptNoFollow | FsOptPackInvalAttrs) != 0)
             throw new IOException("Could not read file identity", Marshal.GetLastPInvokeError());
-        if (identity.Length != size || identity.FileId == 0)
+        if (identity.Length != size || (identity.ReturnedCommon & required) != required || identity.FileId == 0)
             throw new IOException("Missing file identity");
-        return (identity.Device, identity.FileId, identity.BirthSeconds, identity.BirthNanoseconds);
+        bool hasBirth = (identity.ReturnedCommon & AttrCmnCrTime) != 0;
+        return (identity.Device, identity.FileId, hasBirth ? identity.BirthSeconds : 0, hasBirth ? identity.BirthNanoseconds : 0);
     }
 
     [StructLayout(LayoutKind.Explicit, Size = 256)]
@@ -84,13 +88,14 @@ public static class MacCleanup
 
     private static (ulong Device, ulong Id, long BirthSeconds, long BirthFraction) ReadLinuxIdentity(string path)
     {
-        const uint inodeAndBirthTime = 0x00000100 | 0x00000800;
-        if (GetLinuxAttributes(-100, path, 0x100, inodeAndBirthTime, out var identity) != 0)
+        const uint inode = 0x00000100, birthTime = 0x00000800;
+        if (GetLinuxAttributes(-100, path, 0x100, inode | birthTime, out var identity) != 0)
             throw new IOException("Could not read file identity", Marshal.GetLastPInvokeError());
-        if ((identity.Mask & inodeAndBirthTime) != inodeAndBirthTime || identity.Inode == 0)
+        if ((identity.Mask & inode) == 0 || identity.Inode == 0)
             throw new IOException("Missing file identity");
+        bool hasBirth = (identity.Mask & birthTime) != 0;
         return (((ulong)identity.DeviceMajor << 32) | identity.DeviceMinor, identity.Inode,
-            identity.BirthSeconds, identity.BirthNanoseconds);
+            hasBirth ? identity.BirthSeconds : 0, hasBirth ? identity.BirthNanoseconds : 0);
     }
 
     internal sealed class CleanupPlan(bool caches, bool logs, bool trash)
