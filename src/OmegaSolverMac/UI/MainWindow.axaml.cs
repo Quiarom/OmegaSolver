@@ -204,7 +204,7 @@ public partial class MainWindow : Window
             Padding = new Avalonia.Thickness(14, 6),
             Background = Res("ThemeCleanBackground")
         };
-        button.Click += (_, _) => _ = RunWithOverlay(card, button);
+        button.Click += (_, _) => _ = RunCardAsync(card, button);
         var stack = new StackPanel { Spacing = 8 };
         stack.Children.Add(title);
         stack.Children.Add(desc);
@@ -360,7 +360,8 @@ public partial class MainWindow : Window
         if (!string.IsNullOrWhiteSpace(purge.Detail))
             purgeDetail += $" — {purge.Detail}";
         bool ok = cleaned.Ok && dns.Ok && purge.Ok;
-        return new OpResult(ok, cleaned.Message, dns.Detail + "\n" + purgeDetail)
+        return new OpResult(ok, cleaned.Message,
+            string.Join("\n", new[] { cleaned.Detail, dns.Detail, purgeDetail }.Where(detail => !string.IsNullOrEmpty(detail))))
         {
             Partial = !ok && (cleaned.Ok || cleaned.Partial || dns.Ok || dns.Partial || purge.Ok)
         };
@@ -369,12 +370,8 @@ public partial class MainWindow : Window
     private Task<OpResult> CachesAsync(IProgress<string> p, CancellationToken ct) =>
         MacCleanup.CleanAsync(deep: false, includeTrash: false, p, ct, includeLogs: false);
 
-    private async Task TrashAsync(IProgress<string> p, CancellationToken ct)
-    {
-        var (files, bytes) = await MacCleanup.MeasureTrashAsync();
-        p.Report($"~/.Trash: {files} archivos, {ThemeManager.HumanizeBytes(bytes)}");
-        Report(p, await MacCleanup.EmptyTrashAsync(p, ct));
-    }
+    private Task<OpResult> TrashAsync(IProgress<string> p, CancellationToken ct) =>
+        MacCleanup.EmptyTrashAsync(p, ct);
 
     private Task<OpResult> LogsAsync(IProgress<string> p, CancellationToken ct) =>
         MacCleanup.CleanAsync(deep: false, includeTrash: false, p, ct, includeCaches: false);
