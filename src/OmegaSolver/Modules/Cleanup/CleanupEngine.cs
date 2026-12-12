@@ -35,7 +35,7 @@ public static partial class CleanupEngine
     private static readonly EnumerationOptions FlatEnumeration = new()
     {
         RecurseSubdirectories = false,
-        IgnoreInaccessible = true,
+        IgnoreInaccessible = false,
         AttributesToSkip = 0,          // incluye ocultos y de sistema (UTF-16 logs, etc.)
         ReturnSpecialDirectories = false,
         MatchType = MatchType.Simple
@@ -70,8 +70,7 @@ public static partial class CleanupEngine
             }
             catch (Exception ex)
             {
-                report.Errors.Add($"{target.Label}: {ex.Message}");
-                Log.Write($"Error limpiando {target.Path}: {ex.Message}");
+                RecordFailure("CleanTarget", ex, report);
             }
         }
 
@@ -94,17 +93,19 @@ public static partial class CleanupEngine
                 if (!directory.Exists) continue;
 
                 var allDirs = new List<DirectoryInfo>();
+                void ReportFailure(string operation, Exception ex) =>
+                    RecordFailure(operation, ex, measuring: true);
                 foreach (FileInfo file in EnumerateFiles(directory, allDirs,
-                             target.IsCustom ? IsProtectedCustomPath : null, cancellationToken))
+                             target.IsCustom ? IsProtectedCustomPath : null, ReportFailure, cancellationToken))
                 {
                     try
                     {
                         bytes += file.Length;
                         files++;
                     }
-                    catch
+                    catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
                     {
-                        // Archivo inaccesible: se ignora en la medicion.
+                        ReportFailure("MeasureFile", ex);
                     }
                 }
             }
@@ -137,9 +138,10 @@ public static partial class CleanupEngine
         report.Targets.Add(target.Label);
         var allDirs = new List<DirectoryInfo>();
         int processed = 0;
+        void ReportFailure(string operation, Exception ex) => RecordFailure(operation, ex, report);
 
         foreach (FileInfo file in EnumerateFiles(directory, allDirs,
-                     target.IsCustom ? protectedCustomPath : null, cancellationToken))
+                     target.IsCustom ? protectedCustomPath : null, ReportFailure, cancellationToken))
         {
             if (TryDeleteFile(file, out long length))
             {
@@ -168,9 +170,9 @@ public static partial class CleanupEngine
                 subdirectory.Delete(recursive: false);
                 report.DirectoriesDeleted++;
             }
-            catch
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
             {
-                // Directorio con archivos en uso: se deja para la proxima.
+                ReportFailure("RemoveEmptyDirectory", ex);
             }
         }
 
@@ -181,6 +183,7 @@ public static partial class CleanupEngine
         DirectoryInfo root,
         List<DirectoryInfo> allDirectories,
         Func<string, bool>? protectedCustomPath,
+        Action<string, Exception> reportFailure,
         CancellationToken cancellationToken)
     {
         var stack = new Stack<DirectoryInfo>();
@@ -193,17 +196,18 @@ public static partial class CleanupEngine
 
             FileSystemInfo[] entries;
             try { entries = current.GetFileSystemInfos("*", FlatEnumeration); }
-            catch
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
             {
-                // Sin permiso para listar: se omite la carpeta.
+                reportFailure("EnumerateDirectory", ex);
                 continue;
             }
+            if (current != root) allDirectories.Add(current);
 
             foreach (FileSystemInfo entry in entries)
             {
                 cancellationToken.ThrowIfCancellationRequested();
 
-                if (Protected(entry.FullName, protectedCustomPath)) continue;
+                if (Protected(entry.FullName, protectedCustomPath, reportFailure)) continue;
 
                 FileInfo? file = null;
                 DirectoryInfo? subdirectory = null;
@@ -213,15 +217,14 @@ public static partial class CleanupEngine
                     file = entry as FileInfo;
                     if (file is null) subdirectory = entry as DirectoryInfo;
                 }
-                catch
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
                 {
-                    // Entrada que desaparecio durante el recorrido.
+                    reportFailure("ReadEntryAttributes", ex);
                     continue;
                 }
 
                 if (subdirectory is not null)
                 {
-                    allDirectories.Add(subdirectory);
                     stack.Push(subdirectory);
                 }
                 else if (file is not null)
@@ -254,16 +257,13 @@ public static partial class CleanupEngine
             {
                 return false;
             }
-            catch
-            {
-                return false;
-            }
         }
 
         return false;
     }
 
-    private static bool Protected(string path, Func<string, bool>? protectedCustomPath)
+    private static bool Protected(string path, Func<string, bool>? protectedCustomPath,
+        Action<string, Exception>? reportFailure = null)
     {
         try
         {
@@ -280,10 +280,22 @@ public static partial class CleanupEngine
             if (normalized.Contains("\\omega-", StringComparison.Ordinal)) return true;
             return false;
         }
-        catch
+        catch (Exception ex) when (ex is not OperationCanceledException)
         {
+            if (reportFailure is null)
+                RecordFailure("CheckProtectedPath", ex);
+            else
+                reportFailure("CheckProtectedPath", ex);
             return true;
         }
+    }
+
+    private static void RecordFailure(string operation, Exception ex, CleanupReport? report = null, bool measuring = false)
+    {
+        string diagnostic = $"[Cleanup] operation={operation} exception={ex.GetType().Name} code=0x{ex.HResult:X8}";
+        string message = (measuring ? "Medicion incompleta: " : "Limpieza incompleta: ") + diagnostic;
+        report?.Errors.Add(message);
+        Log.Write(message);
     }
 
     private static bool IsProtectedCustomPath(string path) =>
