@@ -47,13 +47,21 @@ public static partial class CleanupEngine
         CancellationToken cancellationToken) =>
         RunAsync(targets, progress, IsProtectedCustomPath, cancellationToken);
 
+    internal static Task<CleanupReport> RunAsync(
+        IEnumerable<CleanupTarget> targets,
+        IProgress<string>? progress,
+        CancellationToken cancellationToken,
+        CleanupReport report) =>
+        RunAsync(targets, progress, IsProtectedCustomPath, cancellationToken, report);
+
     internal static async Task<CleanupReport> RunAsync(
         IEnumerable<CleanupTarget> targets,
         IProgress<string>? progress,
         Func<string, bool> protectedCustomPath,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        CleanupReport? report = null)
     {
-        var report = new CleanupReport();
+        report ??= new CleanupReport();
 
         foreach (CleanupTarget target in targets)
         {

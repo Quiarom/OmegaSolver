@@ -1,12 +1,31 @@
 using OmegaSolver.Core;
 using OmegaSolver.Features;
 using OmegaSolver.Modules.Cleanup;
+using OmegaSolver.Modules.Toolbox;
 using Xunit;
 
 namespace OmegaSolver.Tests;
 
 public class CustomCleanupEngineTests
 {
+    [Theory]
+    [InlineData(true, "DNS, SFC y DISM")]
+    [InlineData(false, "DNS")]
+    public void FullRepairReportsStepsNotStartedWhenTempCleanupCancels(bool repairDisk, string steps)
+    {
+        using var cts = new CancellationTokenSource();
+        string? notice = null;
+        var cancelled = Assert.ThrowsAny<OperationCanceledException>(() =>
+            RepairOps.RunFullRepairTempStep(token =>
+            {
+                cts.Cancel();
+                token.ThrowIfCancellationRequested();
+            }, repairDisk, cts.Token, message => notice = message));
+
+        Assert.Equal(cts.Token, cancelled.CancellationToken);
+        Assert.Equal($"[WARN] Reparacion completa cancelada durante Temporales. Pasos no iniciados: {steps}.", notice);
+    }
+
     [Theory]
     [InlineData(true, "incompleta")]
     [InlineData(false, "completada")]

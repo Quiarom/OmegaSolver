@@ -461,9 +461,25 @@ public static class CleanupOps
 
         token.ThrowIfCancellationRequested();
         SystemTools.TakeOwnership(path);
-        var result = await CleanupEngine.RunAsync([new CleanupTarget(path, path, false)], null, token);
-        return (result.Errors.Count == 0 && result.FilesSkipped == 0,
-            new CleanItem(path, result.FilesDeleted, result.BytesFreed / 1048576d));
+        return await CleanPrefetchAsync(new CleanupTarget(path, path, false), null, token);
+    }
+
+    internal static async Task<(bool Completed, CleanItem? Item)> CleanPrefetchAsync(
+        CleanupTarget target, IProgress<string>? progress, CancellationToken token)
+    {
+        var report = new CleanupReport();
+        CleanItem Summarize() => new(target.Path, report.FilesDeleted, report.BytesFreed / 1048576d);
+
+        try
+        {
+            await CleanupEngine.RunAsync([target], progress, token, report);
+        }
+        catch (OperationCanceledException) when (token.IsCancellationRequested)
+        {
+            return (false, report.FilesDeleted > 0 ? Summarize() : null);
+        }
+
+        return (report.Errors.Count == 0 && report.FilesSkipped == 0, Summarize());
     }
 
     // ---------- Rutas personalizadas ----------
