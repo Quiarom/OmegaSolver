@@ -15,7 +15,7 @@ namespace OmegaSolver.Services;
 /// </summary>
 public static class MacCleanup
 {
-    private enum CleanMode { UserCache, SystemCache, SystemLog, Trash }
+    private enum CleanMode { UserCache, SystemCache, UserLog, SystemLog, Trash }
 
     private sealed record CleanTarget(string Label, string Path, CleanMode Mode, bool DeepOnly);
 
@@ -140,7 +140,7 @@ public static class MacCleanup
 
     /// <summary>Limpieza real con reporte: caches de usuario/sistema, logs, papelera, navegadores, Xcode.</summary>
     public static async Task<(List<CleanItem> Items, long TotalBytes)> CleanAsync(bool deep, bool includeTrash,
-        IProgress<string>? progress = null, CancellationToken ct = default)
+        IProgress<string>? progress = null, CancellationToken ct = default, bool includeCaches = true, bool includeLogs = true)
     {
         OmegaLog.Write($"[MacCleanup] CleanAsync inicio (deep={deep}, trash={includeTrash})");
         var items = new List<CleanItem>();
@@ -153,6 +153,14 @@ public static class MacCleanup
             foreach (var target in targets)
             {
                 ct.ThrowIfCancellationRequested();
+                if (target.Mode is CleanMode.UserLog or CleanMode.SystemLog)
+                {
+                    if (!includeLogs) continue;
+                }
+                else if (target.Mode is CleanMode.UserCache or CleanMode.SystemCache)
+                {
+                    if (!includeCaches) continue;
+                }
                 if (!Directory.Exists(target.Path)) continue;
                 progress?.Report(target.Label + "...");
                 OmegaLog.Write($"[MacCleanup] Destino: {target.Label} -> {target.Path}");
@@ -172,7 +180,7 @@ public static class MacCleanup
                             (files, bytes, skipped) = await CleanSystemLogAsync(target.Path, target.Label, progress, ct).ConfigureAwait(false);
                             break;
 
-                        default: // UserCache y Trash: borrado en proceso (sin elevacion)
+                        default: // Destinos de usuario: borrado en proceso (sin elevacion)
                             (files, bytes, skipped) = DeleteTreeContents(target.Path, PruneSetFor(target.Path, prunedRoots), progress, ct, target.Label);
                             break;
                     }
@@ -297,7 +305,7 @@ public static class MacCleanup
 
         Add(Path.Combine(home, "Library", "Logs"),
             SvcUtil.L3("Logs de usuario", "User logs", "Logs do usuário"),
-            CleanMode.UserCache, deepOnly: false);
+            CleanMode.UserLog, deepOnly: false);
 
         Add("/private/var/log",
             SvcUtil.L3("Logs del sistema (antiguos, requiere permiso)", "System logs (old, needs permission)", "Logs do sistema (antigos, requer permissão)"),

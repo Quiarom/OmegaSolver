@@ -346,7 +346,7 @@ public partial class MainWindow : Window
 
     private async Task CachesAsync(IProgress<string> p, CancellationToken ct)
     {
-        var cleaned = await MacCleanup.CleanAsync(deep: false, includeTrash: false, p, ct);
+        var cleaned = await MacCleanup.CleanAsync(deep: false, includeTrash: false, p, ct, includeLogs: false);
         p.Report(string.Format(MacLoc.L("Beta_Cleanup_Report"),
             cleaned.Items.Sum(i => i.Files).ToString("N0"), ThemeManager.HumanizeBytes(cleaned.TotalBytes)));
     }
@@ -360,7 +360,7 @@ public partial class MainWindow : Window
 
     private async Task LogsAsync(IProgress<string> p, CancellationToken ct)
     {
-        var cleaned = await MacCleanup.CleanAsync(deep: true, includeTrash: false, p, ct);
+        var cleaned = await MacCleanup.CleanAsync(deep: false, includeTrash: false, p, ct, includeCaches: false);
         p.Report(string.Format(MacLoc.L("Beta_Cleanup_Report"),
             cleaned.Items.Sum(i => i.Files).ToString("N0"), ThemeManager.HumanizeBytes(cleaned.TotalBytes)));
     }
