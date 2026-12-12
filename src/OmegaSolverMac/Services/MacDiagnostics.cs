@@ -117,12 +117,9 @@ public static class MacDiagnostics
             {
                 var info = MacShell.RunSync($"diskutil info {MacShell.Quote(id)}", 10_000);
                 if (!info.Success) continue;
-                if (!info.Output.Contains("Mounted: Yes", StringComparison.OrdinalIgnoreCase)) continue;
-
-                var mount = Regex.Match(info.Output, @"Mount Point:\s*(\S+)");
-                if (!mount.Success) continue;
-                string point = mount.Groups[1].Value;
-                if (point == "/" || !point.StartsWith("/Volumes/", StringComparison.Ordinal)) continue;
+                if (!FirstValue(info.Output, "Mounted").Equals("Yes", StringComparison.OrdinalIgnoreCase)) continue;
+                string point = FirstValue(info.Output, "Mount Point");
+                if (!point.StartsWith("/Volumes/", StringComparison.Ordinal)) continue;
                 return id;
             }
         }
@@ -241,8 +238,13 @@ public static class MacDiagnostics
 
     private static string FirstValue(string text, string key)
     {
-        var m = Regex.Match(text, Regex.Escape(key) + @":\s*(.+?)\s*$", RegexOptions.Multiline);
-        return m.Success ? m.Groups[1].Value.Trim() : string.Empty;
+        foreach (string line in text.Split('\n'))
+        {
+            int separator = line.IndexOf(':');
+            if (separator >= 0 && line[..separator].Trim().Equals(key, StringComparison.OrdinalIgnoreCase))
+                return line[(separator + 1)..].Trim();
+        }
+        return string.Empty;
     }
 
     /// <summary>"16 GB" -> bytes (system_profiler); tolera GB/TB/MB.</summary>
