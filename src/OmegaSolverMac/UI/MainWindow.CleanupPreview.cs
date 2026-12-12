@@ -29,9 +29,13 @@ public partial class MainWindow
         SetStatus(MacLoc.L("Cleanup_Scanning"));
         try
         {
-            var items = await MacCleanup.PreviewAsync(caches, logs, trash);
-            if (await ShowCleanupPreviewAsync(MacLoc.L(card.TitleKey), items, all, trash))
-                await RunWithOverlay(card, button);
+            var plan = await MacCleanup.PreviewAsync(caches, logs, trash);
+            if (await ShowCleanupPreviewAsync(MacLoc.L(card.TitleKey), plan.Items, all, trash))
+            {
+                await RunWithOverlay(card, button, all
+                    ? (p, ct) => AllInOneAsync(plan, p, ct)
+                    : (p, ct) => MacCleanup.ApplyAsync(plan, p, ct));
+            }
             else
                 SetStatus(MacLoc.L("Cleanup_Cancelled"));
         }
@@ -53,11 +57,12 @@ public partial class MainWindow
         var local = items.Where(item => !item.RequiresElevation).ToList();
         body.Children.Add(Text(MacLoc.L("Cleanup_Local"), heading: true));
         body.Children.Add(Text(string.Format(MacLoc.L("Cleanup_Candidates"),
-            local.Sum(item => (long)item.Files), SvcUtil.Bytes(local.Sum(item => item.Bytes)))));
+            local.Sum(item => (long)item.Files), SvcUtil.Bytes(local.Sum(item => item.Bytes)),
+            local.Sum(item => (long)item.Directories))));
         foreach (var item in local)
         {
             body.Children.Add(Row(item.Label, item.Path, string.Format(MacLoc.L("Cleanup_Candidates"),
-                item.Files, SvcUtil.Bytes(item.Bytes)) +
+                item.Files, SvcUtil.Bytes(item.Bytes), item.Directories) +
                 (item.Excluded == 0 && item.Errors == 0 ? "" : "\n" +
                     string.Format(MacLoc.L("Cleanup_Exceptions"), item.Excluded, item.Errors))));
         }
@@ -91,7 +96,6 @@ public partial class MainWindow
         };
         apply.Click += (_, _) => dialog.Close(true);
         var footer = new StackPanel { Spacing = 10 };
-        if (all || !trash) footer.Children.Add(Text(MacLoc.L("Cleanup_UnmeasuredFiles")));
         footer.Children.Add(Text(MacLoc.L("Cleanup_Warning")));
         footer.Children.Add(new StackPanel
         {

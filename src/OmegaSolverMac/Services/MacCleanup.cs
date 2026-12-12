@@ -1,4 +1,5 @@
 using System.Globalization;
+using System.Runtime.InteropServices;
 using OmegaSolver.Core;
 
 namespace OmegaSolver.Services;
@@ -19,6 +20,87 @@ public static class MacCleanup
     private enum CleanMode { UserCache, SystemCache, UserLog, SystemLog, Trash }
 
     private sealed record CleanTarget(string Label, string Path, CleanMode Mode, bool DeepOnly);
+
+    internal readonly record struct EntryStamp(ulong Device, ulong FileId, long BirthSeconds, long BirthFraction,
+        DateTime Modified, long Length, bool IsDirectory)
+    {
+        public static EntryStamp Read(FileSystemInfo entry)
+        {
+            var (device, id, birthSeconds, birthFraction) = OperatingSystem.IsMacOS()
+                ? ReadMacIdentity(entry.FullName) : ReadLinuxIdentity(entry.FullName);
+            return entry is FileInfo file
+                ? new(device, id, birthSeconds, birthFraction, entry.LastWriteTimeUtc, file.Length, false)
+                : new(device, id, birthSeconds, birthFraction, default, 0, true);
+        }
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct MacAttributeList
+    {
+        public ushort BitmapCount, Reserved;
+        public uint Common, Volume, Directory, File, Fork;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct MacIdentity
+    {
+        public uint Length;
+        public uint Device;
+        public long BirthSeconds, BirthNanoseconds;
+        public ulong FileId;
+    }
+
+    [DllImport("libSystem.B.dylib", EntryPoint = "getattrlist", SetLastError = true)]
+    private static extern int GetMacAttributes([MarshalAs(UnmanagedType.LPUTF8Str)] string path,
+        ref MacAttributeList attributes, out MacIdentity result, nuint size, nuint options);
+
+    private static (ulong Device, ulong Id, long BirthSeconds, long BirthFraction) ReadMacIdentity(string path)
+    {
+        const uint AttrCmnDevId = 0x00000002, AttrCmnCrTime = 0x00000200, AttrCmnFileId = 0x02000000;
+        const nuint FsOptNoFollow = 0x00000001;
+        var attributes = new MacAttributeList { BitmapCount = 5, Common = AttrCmnDevId | AttrCmnCrTime | AttrCmnFileId };
+        var size = (nuint)Marshal.SizeOf<MacIdentity>();
+        if (GetMacAttributes(path, ref attributes, out var identity, size, FsOptNoFollow) != 0)
+            throw new IOException("Could not read file identity", Marshal.GetLastPInvokeError());
+        if (identity.Length != size || identity.FileId == 0)
+            throw new IOException("Missing file identity");
+        return (identity.Device, identity.FileId, identity.BirthSeconds, identity.BirthNanoseconds);
+    }
+
+    [StructLayout(LayoutKind.Explicit, Size = 256)]
+    private struct LinuxStatx
+    {
+        [FieldOffset(0)] public uint Mask;
+        [FieldOffset(32)] public ulong Inode;
+        [FieldOffset(80)] public long BirthSeconds;
+        [FieldOffset(88)] public uint BirthNanoseconds;
+        [FieldOffset(136)] public uint DeviceMajor;
+        [FieldOffset(140)] public uint DeviceMinor;
+    }
+
+    [DllImport("libc", EntryPoint = "statx", SetLastError = true)]
+    private static extern int GetLinuxAttributes(int dirFd, [MarshalAs(UnmanagedType.LPUTF8Str)] string path,
+        int flags, uint mask, out LinuxStatx result);
+
+    private static (ulong Device, ulong Id, long BirthSeconds, long BirthFraction) ReadLinuxIdentity(string path)
+    {
+        const uint inodeAndBirthTime = 0x00000100 | 0x00000800;
+        if (GetLinuxAttributes(-100, path, 0x100, inodeAndBirthTime, out var identity) != 0)
+            throw new IOException("Could not read file identity", Marshal.GetLastPInvokeError());
+        if ((identity.Mask & inodeAndBirthTime) != inodeAndBirthTime || identity.Inode == 0)
+            throw new IOException("Missing file identity");
+        return (((ulong)identity.DeviceMajor << 32) | identity.DeviceMinor, identity.Inode,
+            identity.BirthSeconds, identity.BirthNanoseconds);
+    }
+
+    internal sealed class CleanupPlan(bool caches, bool logs, bool trash)
+    {
+        internal bool Caches { get; } = caches;
+        internal bool Logs { get; } = logs;
+        internal bool Trash { get; } = trash;
+        internal Dictionary<string, Dictionary<string, EntryStamp?>> Entries { get; } = new(StringComparer.Ordinal);
+        internal List<CleanupPreviewItem> Items { get; } = new();
+    }
 
     // ------------------------------------------------------------------ API
 
@@ -146,19 +228,19 @@ public static class MacCleanup
     private static CleanTarget TrashTarget => new(SvcUtil.L3("Papelera", "Trash", "Lixeira"),
         Path.Combine(MacPaths.Home, ".Trash"), CleanMode.Trash, DeepOnly: false);
 
-    public static Task<OpResult> EmptyTrashAsync(IProgress<string>? progress = null, CancellationToken ct = default) =>
-        Task.Run(() => CleanAsync(deep: false, includeTrash: true, progress, ct, includeCaches: false, includeLogs: false), ct);
+    internal static Task<OpResult> ApplyAsync(CleanupPlan plan, IProgress<string>? progress = null, CancellationToken ct = default) =>
+        Task.Run(() => CleanAsync(plan, progress, ct), ct);
 
     /// <summary>Limpieza real con reporte: caches de usuario/sistema, logs, papelera, navegadores, Xcode.</summary>
-    public static async Task<OpResult> CleanAsync(bool deep, bool includeTrash,
-        IProgress<string>? progress = null, CancellationToken ct = default, bool includeCaches = true, bool includeLogs = true)
+    private static async Task<OpResult> CleanAsync(CleanupPlan plan, IProgress<string>? progress, CancellationToken ct)
     {
-        OmegaLog.Write($"[MacCleanup] CleanAsync inicio (deep={deep}, trash={includeTrash})");
+        OmegaLog.Write($"[MacCleanup] CleanAsync inicio (trash={plan.Trash})");
         var items = new List<CleanItem>();
         long totalBytes = 0;
         bool incomplete = false;
         bool confirmed = false;
         string trashDetail = "";
+        long outsidePreview = 0;
 
         void ReportError(string label, string reason)
         {
@@ -179,15 +261,15 @@ public static class MacCleanup
 
         bool Includes(CleanMode mode) => mode switch
         {
-            CleanMode.UserLog or CleanMode.SystemLog => includeLogs,
-            CleanMode.UserCache or CleanMode.SystemCache => includeCaches,
+            CleanMode.UserLog or CleanMode.SystemLog => plan.Logs,
+            CleanMode.UserCache or CleanMode.SystemCache => plan.Caches,
             _ => true
         };
 
         try
         {
             var prunedRoots = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-            var targets = BuildTargets(deep, includeTrash, prunedRoots, Includes, ReportException);
+            var targets = BuildTargets(deep: false, plan.Trash, prunedRoots, Includes, ReportException);
 
             foreach (var target in targets)
             {
@@ -216,15 +298,20 @@ public static class MacCleanup
 
                         default: // Destinos de usuario: borrado en proceso (sin elevacion)
                             var result = ScanTree(target.Path, PruneSetFor(target.Path, prunedRoots), delete: true, progress, ct,
-                                target.Label, allowMissingRoot: target.Mode == CleanMode.Trash, ex => ReportException(target.Label, ex));
+                                target.Label, allowMissingRoot: target.Mode == CleanMode.Trash,
+                                plan.Entries.GetValueOrDefault(target.Path), ex => ReportException(target.Label, ex));
                             (files, bytes, errors) = (result.Files, result.Bytes, result.Errors);
-                            if (target.Mode == CleanMode.Trash && (result.Excluded > 0 || errors > 0))
+                            outsidePreview += result.OutsidePreview;
+                            if (target.Mode == CleanMode.Trash && (result.Excluded > 0 || errors > 0 || result.OutsidePreview > 0))
                             {
-                                trashDetail = $"{MacLoc.L("Cleanup_TrashIncomplete")} " +
-                                    string.Format(MacLoc.L("Cleanup_Exceptions"), result.Excluded, errors);
+                                trashDetail = MacLoc.L("Cleanup_TrashIncomplete");
+                                if (result.Excluded > 0 || errors > 0)
+                                    trashDetail += " " + string.Format(MacLoc.L("Cleanup_Exceptions"), result.Excluded, errors);
                                 ReportError(target.Label, trashDetail);
                                 errors += result.Excluded;
                             }
+                            if (result.OutsidePreview > 0) errors++;
+                            confirmed |= result.Directories > 0;
                             break;
                     }
                 }
@@ -241,13 +328,6 @@ public static class MacCleanup
                 progress?.Report($"{target.Label}: {files} {SvcUtil.Word("archivos", "files", "arquivos")}, {SvcUtil.Bytes(bytes)}.");
             }
 
-            if (deep)
-            {
-                // La limpieza deep tambien vacia la cache DNS.
-                var dns = await FlushDnsAsync(progress, ct).ConfigureAwait(false);
-                confirmed |= dns.Ok || dns.Partial;
-                if (!dns.Ok) ReportError(dns.Message, dns.Detail);
-            }
         }
         catch (OperationCanceledException)
         {
@@ -258,21 +338,24 @@ public static class MacCleanup
             ReportException("MacCleanup", ex);
         }
 
+        var outsideDetail = outsidePreview > 0 ? string.Format(MacLoc.L("Cleanup_OutsidePreview"), outsidePreview) : "";
+        incomplete |= outsidePreview > 0;
         OmegaLog.Write($"[MacCleanup] CleanAsync fin: {items.Count} destinos, {SvcUtil.Bytes(totalBytes)} liberados, incomplete={incomplete}");
         return new OpResult(!incomplete,
             string.Format(MacLoc.L("Beta_Cleanup_Report"), items.Sum(i => (long)i.Files).ToString("N0"), SvcUtil.Bytes(totalBytes)),
-            trashDetail)
+            string.Join("\n", new[] { trashDetail, outsideDetail }.Where(detail => detail.Length > 0)))
         {
             Partial = incomplete && confirmed
         };
     }
 
-    public static Task<List<CleanupPreviewItem>> PreviewAsync(bool includeCaches, bool includeLogs, bool includeTrash,
+    internal static Task<CleanupPlan> PreviewAsync(bool includeCaches, bool includeLogs, bool includeTrash,
         CancellationToken ct = default)
     {
         return Task.Run(() =>
         {
-            var preview = new List<CleanupPreviewItem>();
+            var plan = new CleanupPlan(includeCaches, includeLogs, includeTrash);
+            var preview = plan.Items;
             var prunedRoots = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
             var targets = BuildTargets(deep: false, includeTrash, prunedRoots,
                 mode => (includeCaches && mode == CleanMode.UserCache) || (includeLogs && mode == CleanMode.UserLog),
@@ -280,13 +363,16 @@ public static class MacCleanup
             foreach (var target in targets)
             {
                 ct.ThrowIfCancellationRequested();
+                var entries = new Dictionary<string, EntryStamp?>(StringComparer.Ordinal);
                 var result = ScanTree(target.Path, PruneSetFor(target.Path, prunedRoots), delete: false, null, ct,
-                    target.Label, allowMissingRoot: target.Mode == CleanMode.Trash);
-                preview.Add(new CleanupPreviewItem(target.Label, target.Path, result.Files, result.Bytes, result.Excluded, result.Errors));
+                    target.Label, allowMissingRoot: target.Mode == CleanMode.Trash, entries);
+                plan.Entries.Add(target.Path, entries);
+                preview.Add(new CleanupPreviewItem(target.Label, target.Path, result.Files, result.Bytes, result.Excluded, result.Errors,
+                    Directories: result.Directories));
             }
             if (includeCaches) preview.Add(new(MacLoc.L("Cleanup_SystemCaches"), SystemCacheRoot, 0, 0, 0, 0, RequiresElevation: true));
             if (includeLogs) preview.Add(new(MacLoc.L("Cleanup_SystemLogs"), SystemLogRoot, 0, 0, 0, 0, RequiresElevation: true));
-            return preview;
+            return plan;
         }, ct);
     }
 
@@ -471,18 +557,21 @@ public static class MacCleanup
     private static HashSet<string>? PruneSetFor(string targetPath, HashSet<string> prunedRoots) =>
         prunedRoots.Contains(targetPath) || IsUnderAnyRoot(targetPath, prunedRoots) ? null : prunedRoots;
 
-    private static (int Files, long Bytes, int Excluded, int Errors) ScanTree(
+    private static (int Files, long Bytes, int Directories, int Excluded, int Errors, int OutsidePreview) ScanTree(
         string root, HashSet<string>? pruneRoots, bool delete, IProgress<string>? progress, CancellationToken ct,
-        string label, bool allowMissingRoot, Action<Exception>? reportError = null)
+        string label, bool allowMissingRoot, Dictionary<string, EntryStamp?>? entries, Action<Exception>? reportError = null)
     {
-        if (!Path.IsPathFullyQualified(root)) return (0, 0, 0, 1);
-        int files = 0, excluded = 0, errors = 0;
+        if (!Path.IsPathFullyQualified(root)) return (0, 0, 0, 0, 1, 0);
+        int files = 0, directories = 0, excluded = 0, errors = 0, outsidePreview = 0;
         long bytes = 0;
         void OnError(Exception ex)
         {
             errors++;
             reportError?.Invoke(ex);
         }
+
+        bool MatchesPreview(string path, EntryStamp? stamp) =>
+            entries is not null && entries.TryGetValue(path, out var approved) && approved == stamp;
 
         var dirs = new List<string>();
         var pending = new Stack<string>();
@@ -493,40 +582,72 @@ public static class MacCleanup
             ct.ThrowIfCancellationRequested();
             try
             {
-                if (!IsRealDirectoryWithin(current, root)) { excluded++; continue; }
-                foreach (var entry in new DirectoryInfo(current).EnumerateFileSystemInfos())
+                if (!IsRealDirectoryWithin(current, root))
+                {
+                    excluded++;
+                    if (!delete) entries!.TryAdd(current, null);
+                    else if (!MatchesPreview(current, null)) outsidePreview++;
+                    continue;
+                }
+                var directory = new DirectoryInfo(current);
+                var directoryStamp = EntryStamp.Read(directory);
+                if (delete)
+                {
+                    if (!MatchesPreview(current, directoryStamp)) { outsidePreview++; continue; }
+                    if (current != root) dirs.Add(current);
+                }
+                else
+                {
+                    entries!.Add(current, directoryStamp);
+                    if (current != root) directories++;
+                }
+                foreach (var entry in directory.EnumerateFileSystemInfos())
                 {
                     ct.ThrowIfCancellationRequested();
                     try
                     {
                         string full = entry.FullName;
-                        if (Protected(full) || (pruneRoots is not null && (pruneRoots.Contains(full) || IsUnderAnyRoot(full, pruneRoots))) ||
-                            (File.GetAttributes(full) & FileAttributes.ReparsePoint) != 0)
+                        if (Protected(full) || (pruneRoots is not null && (pruneRoots.Contains(full) || IsUnderAnyRoot(full, pruneRoots))))
                         {
                             excluded++;
                             continue;
                         }
 
+                        if ((entry.Attributes & FileAttributes.ReparsePoint) != 0)
+                        {
+                            excluded++;
+                            if (!delete) entries!.Add(full, null);
+                            else if (!MatchesPreview(full, null)) outsidePreview++;
+                            continue;
+                        }
+
                         if (entry is DirectoryInfo)
                         {
-                            if (delete) dirs.Add(full);
                             pending.Push(full);
                             continue;
                         }
 
-                        long size = 0;
-                        try { size = ((FileInfo)entry).Length; }
-                        catch (Exception ex) when (delete && !allowMissingRoot && (ex is IOException or UnauthorizedAccessException))
-                        {
-                            OnError(ex);
-                        }
+                        EntryStamp stamp;
                         if (delete)
                         {
                             if (!IsRealDirectoryWithin(current, root)) { excluded++; continue; }
+                            var file = new FileInfo(full);
+                            if ((file.Attributes & (FileAttributes.Directory | FileAttributes.ReparsePoint)) != 0)
+                            {
+                                outsidePreview++;
+                                continue;
+                            }
+                            stamp = EntryStamp.Read(file);
+                            if (!MatchesPreview(full, stamp)) { outsidePreview++; continue; }
                             File.Delete(full);
                         }
+                        else
+                        {
+                            stamp = EntryStamp.Read(entry);
+                            entries!.Add(full, stamp);
+                        }
                         files++;
-                        bytes += size;
+                        bytes += stamp.Length;
                         if (delete && files % 250 == 0)
                             progress?.Report($"{label}: {files} {SvcUtil.Word("archivos", "files", "arquivos")}, {SvcUtil.Bytes(bytes)}...");
                     }
@@ -546,20 +667,27 @@ public static class MacCleanup
             {
                 if (!IsRealDirectoryWithin(dir, root)) { excluded++; continue; }
                 var directory = new DirectoryInfo(dir);
-                if (!directory.EnumerateFileSystemInfos().Any()) directory.Delete(recursive: false);
+                if (!MatchesPreview(dir, EntryStamp.Read(directory))) { outsidePreview++; continue; }
+                if (!directory.EnumerateFileSystemInfos().Any())
+                {
+                    directory.Delete(recursive: false);
+                    directories++;
+                }
             }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { OnError(ex); }
         }
-        return (files, bytes, excluded, errors);
+        return (files, bytes, directories, excluded, errors, outsidePreview);
     }
 
     private static bool IsRealDirectoryWithin(string path, string root)
     {
+        bool reachedRoot = false;
         for (string? current = path; current is not null; current = Path.GetDirectoryName(current))
         {
             if ((File.GetAttributes(current) & (FileAttributes.Directory | FileAttributes.ReparsePoint)) != FileAttributes.Directory)
                 return false;
-            if (current == root) return true;
+            if (current == root) reachedRoot = true;
+            if (current == MacPaths.Home) return reachedRoot;
         }
         return false;
     }
