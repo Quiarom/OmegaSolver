@@ -38,8 +38,23 @@ public static class CleanupOps
         ct.ThrowIfCancellationRequested();
         if (!Directory.Exists(path)) return;
         SystemTools.TakeOwnership(path);
-        var report = await CleanupEngine.RunAsync(new[] { new CleanupTarget(path, path, false) }, null, ct);
-        errors.AddRange(report.Errors);
+        await CollectCleanupWarningsAsync(errors,
+            report => CleanupEngine.RunAsync([new CleanupTarget(path, path, false)], null, ct, report));
+    }
+
+    internal static async Task<CleanupReport> CollectCleanupWarningsAsync(
+        List<string> errors, Func<CleanupReport, Task> cleanup)
+    {
+        var report = new CleanupReport();
+        try
+        {
+            await cleanup(report).ConfigureAwait(false);
+            return report;
+        }
+        finally
+        {
+            errors.AddRange(report.Errors);
+        }
     }
 
     internal static void LogCleanupErrors(IEnumerable<string> errors, string prefix = "")
@@ -500,9 +515,8 @@ public static class CleanupOps
 
             progress?.Report("Limpiando: " + full);
             var target = new CleanupTarget(full, full, false) { IsCustom = true };
-            var report = CleanupEngine.RunAsync(
-                new[] { target }, null, ct).GetAwaiter().GetResult();
-            errors.AddRange(report.Errors);
+            var report = CollectCleanupWarningsAsync(errors,
+                partial => CleanupEngine.RunAsync([target], null, ct, partial)).GetAwaiter().GetResult();
             items.Add(new CleanItem(full, report.FilesDeleted, Math.Round(report.BytesFreed / 1048576d, 2)));
         }
         ct.ThrowIfCancellationRequested();
