@@ -11,35 +11,37 @@
         <!-- Barra superior: logo + badge + idioma + tema + low mode -->
         <Border Grid.Row="0" Background="{DynamicResource ThemePanelBackground}"
                 BorderBrush="{DynamicResource ThemeBorder}" BorderThickness="0,0,0,1" Padding="16,10">
-            <Grid ColumnDefinitions="Auto,Auto,*,Auto,Auto,Auto,Auto,Auto">
+            <Grid ColumnDefinitions="Auto,Auto,*">
                 <Image x:Name="imgLogo" Grid.Column="0" Width="30" Height="30" VerticalAlignment="Center"/>
                 <StackPanel Grid.Column="1" Margin="10,0,0,0" VerticalAlignment="Center">
                     <TextBlock x:Name="txtBadge" FontSize="11" FontWeight="Bold"
                                Foreground="{DynamicResource ThemeAccent}"/>
                 </StackPanel>
-                <StackPanel Grid.Column="3" Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
-                    <TextBlock x:Name="lblLang" Text="Idioma" FontSize="12" VerticalAlignment="Center"
-                               Foreground="{DynamicResource ThemeMutedText}"/>
-                    <ComboBox x:Name="cbLang" Width="82" FontSize="12"
-                              Background="{DynamicResource ThemeInputBackground}"
-                              Foreground="{DynamicResource ThemeMainText}"/>
-                </StackPanel>
-                <StackPanel Grid.Column="4" Orientation="Horizontal" Spacing="6" Margin="14,0,0,0" VerticalAlignment="Center">
-                    <TextBlock x:Name="lblTheme" Text="Tema" FontSize="12" VerticalAlignment="Center"
-                               Foreground="{DynamicResource ThemeMutedText}"/>
-                    <ComboBox x:Name="cbTheme" Width="170" FontSize="12"
-                              Background="{DynamicResource ThemeInputBackground}"
-                              Foreground="{DynamicResource ThemeMainText}"/>
-                    <ComboBox x:Name="cbSub" Width="160" FontSize="12" IsVisible="False"
-                              Background="{DynamicResource ThemeInputBackground}"
-                              Foreground="{DynamicResource ThemeMainText}"/>
-                </StackPanel>
-                <CheckBox x:Name="chkLow" Grid.Column="5" Margin="14,0,0,0" VerticalAlignment="Center"
-                          Foreground="{DynamicResource ThemeSecondaryText}" FontSize="12"/>
-                <Button x:Name="btnExport" Grid.Column="6" Margin="14,0,0,0" Padding="10,4" FontSize="12"
-                        Background="{DynamicResource ThemeRevertBackground}"
-                        BorderBrush="{DynamicResource ThemeRevertBorder}"
-                        Foreground="{DynamicResource ThemeSecondaryText}"/>
+                <WrapPanel Grid.Column="2" HorizontalAlignment="Right" VerticalAlignment="Center" Margin="14,0,0,0">
+                    <StackPanel Orientation="Horizontal" Spacing="6" Margin="0,2,14,2" VerticalAlignment="Center">
+                        <TextBlock x:Name="lblLang" Text="Idioma" FontSize="12" VerticalAlignment="Center"
+                                   Foreground="{DynamicResource ThemeMutedText}"/>
+                        <ComboBox x:Name="cbLang" Width="82" FontSize="12"
+                                  Background="{DynamicResource ThemeInputBackground}"
+                                  Foreground="{DynamicResource ThemeMainText}"/>
+                    </StackPanel>
+                    <StackPanel Orientation="Horizontal" Spacing="6" Margin="0,2,14,2" VerticalAlignment="Center">
+                        <TextBlock x:Name="lblTheme" Text="Tema" FontSize="12" VerticalAlignment="Center"
+                                   Foreground="{DynamicResource ThemeMutedText}"/>
+                        <ComboBox x:Name="cbTheme" Width="170" FontSize="12"
+                                  Background="{DynamicResource ThemeInputBackground}"
+                                  Foreground="{DynamicResource ThemeMainText}"/>
+                        <ComboBox x:Name="cbSub" Width="160" FontSize="12" IsVisible="False"
+                                  Background="{DynamicResource ThemeInputBackground}"
+                                  Foreground="{DynamicResource ThemeMainText}"/>
+                    </StackPanel>
+                    <CheckBox x:Name="chkLow" Margin="0,2,14,2" VerticalAlignment="Center"
+                              Foreground="{DynamicResource ThemeSecondaryText}" FontSize="12"/>
+                    <Button x:Name="btnExport" Margin="0,2" VerticalAlignment="Center" Padding="10,4" FontSize="12"
+                            Background="{DynamicResource ThemeRevertBackground}"
+                            BorderBrush="{DynamicResource ThemeRevertBorder}"
+                            Foreground="{DynamicResource ThemeSecondaryText}"/>
+                </WrapPanel>
             </Grid>
         </Border>
 
