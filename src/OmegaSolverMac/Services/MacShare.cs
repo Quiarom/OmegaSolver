@@ -68,7 +68,7 @@ public static class MacShare
             {
                 // Puntos de montaje smbfs: "//usuario@servidor/recurso on /Volumes/x (smbfs, ...)"
                 var mount = MacShell.RunSync("mount | grep smbfs", 10_000);
-                foreach (Match m in Regex.Matches(mount.Output, @" on (?<mp>/[^ ]+) \("))
+                foreach (Match m in Regex.Matches(mount.Output, @" on (?<mp>/[^\r\n]+) \(smbfs(?:,|\))"))
                 {
                     string point = m.Groups["mp"].Value;
                     if (mounts.Contains(point, StringComparer.Ordinal)) continue;
@@ -77,13 +77,9 @@ public static class MacShare
 
                 // Complemento: todo lo montado bajo /Volumes/ (incluye NFS y discos externos).
                 var df = MacShell.RunSync("df -H | grep '/Volumes/'", 10_000);
-                foreach (string line in df.Output.Split('\n'))
+                foreach (Match m in Regex.Matches(df.Output, @"\d+%[ \t]+(?<mp>/Volumes/[^\r\n]+)\r?$", RegexOptions.Multiline))
                 {
-                    string trimmed = line.Trim();
-                    if (trimmed.Length == 0) continue;
-                    var parts = trimmed.Split(' ');
-                    string point = parts[^1];
-                    if (!point.StartsWith("/Volumes/", StringComparison.Ordinal)) continue;
+                    string point = m.Groups["mp"].Value;
                     if (mounts.Contains(point, StringComparer.Ordinal)) continue;
                     mounts.Add(point);
                 }
