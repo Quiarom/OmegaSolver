@@ -35,8 +35,9 @@ public static class MacShell
         var buffer = new StringBuilder();
         var stopwatch = Stopwatch.StartNew();
 
-        var startInfo = new ProcessStartInfo(Zsh, $"-c {Quote(command)}")
+        var startInfo = new ProcessStartInfo(Zsh)
         {
+            ArgumentList = { "-c", command },
             UseShellExecute = false,
             CreateNoWindow = true,
             RedirectStandardOutput = true,
@@ -81,8 +82,9 @@ public static class MacShell
     {
         try
         {
-            var startInfo = new ProcessStartInfo(Zsh, $"-c {Quote(command)}")
+            var startInfo = new ProcessStartInfo(Zsh)
             {
+                ArgumentList = { "-c", command },
                 UseShellExecute = false,
                 CreateNoWindow = true,
                 RedirectStandardOutput = true,
