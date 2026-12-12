@@ -232,7 +232,7 @@ public partial class MainWindow : Window
         txtBadge.Text = BetaGate.Badge;
         lblLang.Text = MacLoc.L("St_Lang");
         lblTheme.Text = MacLoc.L("St_Theme");
-        chkLow.Content = MacLoc.L("St_LowMode");
+        ToolTip.SetTip(chkLow, MacLoc.L("St_LowMode"));
         btnExport.Content = "⤓ " + MacLoc.L("Beta_Export");
         btnModeBasic.Content = MacLoc.L("Mode_Basic");
         btnModeAdvanced.Content = MacLoc.L("Mode_Advanced");

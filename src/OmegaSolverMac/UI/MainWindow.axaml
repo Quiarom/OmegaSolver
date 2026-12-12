@@ -18,14 +18,14 @@
                                Foreground="{DynamicResource ThemeAccent}"/>
                 </StackPanel>
                 <WrapPanel Grid.Column="2" HorizontalAlignment="Right" VerticalAlignment="Center" Margin="14,0,0,0">
-                    <StackPanel Orientation="Horizontal" Spacing="6" Margin="0,2,14,2" VerticalAlignment="Center">
+                    <StackPanel Orientation="Horizontal" Spacing="6" Margin="0,0,14,0" VerticalAlignment="Center">
                         <TextBlock x:Name="lblLang" Text="Idioma" FontSize="12" VerticalAlignment="Center"
                                    Foreground="{DynamicResource ThemeMutedText}"/>
                         <ComboBox x:Name="cbLang" Width="82" FontSize="12"
                                   Background="{DynamicResource ThemeInputBackground}"
                                   Foreground="{DynamicResource ThemeMainText}"/>
                     </StackPanel>
-                    <StackPanel Orientation="Horizontal" Spacing="6" Margin="0,2,14,2" VerticalAlignment="Center">
+                    <StackPanel Orientation="Horizontal" Spacing="6" Margin="0,0,14,0" VerticalAlignment="Center">
                         <TextBlock x:Name="lblTheme" Text="Tema" FontSize="12" VerticalAlignment="Center"
                                    Foreground="{DynamicResource ThemeMutedText}"/>
                         <ComboBox x:Name="cbTheme" Width="170" FontSize="12"
@@ -35,9 +35,9 @@
                                   Background="{DynamicResource ThemeInputBackground}"
                                   Foreground="{DynamicResource ThemeMainText}"/>
                     </StackPanel>
-                    <CheckBox x:Name="chkLow" Margin="0,2,14,2" VerticalAlignment="Center"
+                    <CheckBox x:Name="chkLow" Content="Low Mode" Margin="0,0,14,0" VerticalAlignment="Center"
                               Foreground="{DynamicResource ThemeSecondaryText}" FontSize="12"/>
-                    <Button x:Name="btnExport" Margin="0,2" VerticalAlignment="Center" Padding="10,4" FontSize="12"
+                    <Button x:Name="btnExport" VerticalAlignment="Center" Padding="10,4" FontSize="12"
                             Background="{DynamicResource ThemeRevertBackground}"
                             BorderBrush="{DynamicResource ThemeRevertBorder}"
                             Foreground="{DynamicResource ThemeSecondaryText}"/>
