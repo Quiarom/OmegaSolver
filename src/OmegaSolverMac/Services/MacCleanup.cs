@@ -635,7 +635,7 @@ public static class MacCleanup
                         EntryStamp stamp;
                         if (delete)
                         {
-                            if (!IsRealDirectoryWithin(current, root)) { excluded++; continue; }
+                            if (!IsRealDirectoryWithin(current, root)) { outsidePreview++; continue; }
                             var file = new FileInfo(full);
                             if ((file.Attributes & (FileAttributes.Directory | FileAttributes.ReparsePoint)) != 0)
                             {
@@ -670,7 +670,7 @@ public static class MacCleanup
             string dir = dirs[i];
             try
             {
-                if (!IsRealDirectoryWithin(dir, root)) { excluded++; continue; }
+                if (!IsRealDirectoryWithin(dir, root)) { outsidePreview++; continue; }
                 var directory = new DirectoryInfo(dir);
                 if (!MatchesPreview(dir, EntryStamp.Read(directory))) { outsidePreview++; continue; }
                 if (!directory.EnumerateFileSystemInfos().Any())
