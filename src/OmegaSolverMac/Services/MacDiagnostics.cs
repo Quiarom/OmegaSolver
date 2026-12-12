@@ -157,10 +157,10 @@ public static class MacDiagnostics
                 string fsType = FirstValue(disk, "File System Personality");
                 if (fsType.Length == 0) fsType = FirstValue(disk, "Type (Bundle)");
 
-                bool smartVerified = disk.Contains("SMART Status: Verified", StringComparison.OrdinalIgnoreCase);
-                string smartSummary = Regex.Match(disk, @"SMART Status:\s*(.+?)\s*$", RegexOptions.Multiline) is { Success: true } m
-                    ? m.Groups[1].Value.Trim()
-                    : SvcUtil.L3("no disponible", "not available", "não disponível");
+                string smartSummary = FirstValue(disk, "SMART Status");
+                bool smartVerified = smartSummary.Equals("Verified", StringComparison.OrdinalIgnoreCase);
+                if (smartSummary.Length == 0)
+                    smartSummary = SvcUtil.L3("no disponible", "not available", "não disponível");
 
                 int snapshots = 0;
                 var tm = MacShell.RunSync("tmutil listlocalsnapshots /", 20_000);
