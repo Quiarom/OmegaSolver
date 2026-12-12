@@ -649,7 +649,11 @@ public static class MacCleanup
 
         trusted() {
           local listing
-          (( $2 == 0 && !($3 & 8#022) )) || return 1
+          (( $2 == 0 )) || return 1
+          if (( $3 & 8#022 )); then
+            # Only the cache root may be writable: sticky protects its root-owned children.
+            [[ $action == cache && $1 == "$root" ]] && (( $3 & 8#1000 )) || return 1
+          fi
           # -e prints extended ACLs even when @ takes precedence over + in the mode column.
           listing=$(/bin/ls -Pldeq -- "$1") || return 1
           [[ $listing != *$'\n'* && ( ${listing[11]} == ' ' || ${listing[11]} == @ ) ]]
