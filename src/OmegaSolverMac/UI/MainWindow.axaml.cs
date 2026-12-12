@@ -379,8 +379,8 @@ public partial class MainWindow : Window
     private Task<OpResult> LogsAsync(IProgress<string> p, CancellationToken ct) =>
         MacCleanup.CleanAsync(deep: false, includeTrash: false, p, ct, includeCaches: false);
 
-    private async Task PurgeAsync(IProgress<string> p, CancellationToken ct) =>
-        Report(p, await MacCleanup.PurgeMemoryAsync(p, ct));
+    private Task<OpResult> PurgeAsync(IProgress<string> p, CancellationToken ct) =>
+        MacCleanup.PurgeMemoryAsync(p, ct);
 
     private Task<OpResult> DnsAsync(IProgress<string> p, CancellationToken ct) =>
         MacCleanup.FlushDnsAsync(p, ct);
