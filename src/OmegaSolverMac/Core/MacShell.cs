@@ -30,7 +30,8 @@ public static class MacShell
         string command,
         IProgress<string>? progress = null,
         CancellationToken cancellationToken = default,
-        int timeoutMs = 600_000)
+        int timeoutMs = 600_000,
+        bool logStandardError = true)
     {
         var buffer = new StringBuilder();
         var stopwatch = Stopwatch.StartNew();
@@ -55,7 +56,7 @@ public static class MacShell
         }
 
         process.OutputDataReceived += (_, e) => Capture(e.Data);
-        process.ErrorDataReceived += (_, e) => { if (e.Data is not null) { Capture(e.Data); OmegaLog.Write("[cmd] " + e.Data); } };
+        process.ErrorDataReceived += (_, e) => { if (e.Data is not null) { Capture(e.Data); if (logStandardError) OmegaLog.Write("[cmd] " + e.Data); } };
 
         if (!process.Start())
             return new ShellResult(-1, "No se pudo iniciar /bin/zsh", stopwatch.Elapsed);
@@ -63,11 +64,16 @@ public static class MacShell
         process.BeginOutputReadLine();
         process.BeginErrorReadLine();
 
-        var finished = await Task.Run(() => process.WaitForExit(timeoutMs), cancellationToken)
-            .ConfigureAwait(false);
-        if (!finished)
+        using var deadline = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        deadline.CancelAfter(timeoutMs);
+        try
+        {
+            await process.WaitForExitAsync(deadline.Token).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException) when (deadline.IsCancellationRequested)
         {
             try { if (!process.HasExited) process.Kill(entireProcessTree: true); } catch { }
+            cancellationToken.ThrowIfCancellationRequested();
             stopwatch.Stop();
             string partial; lock (buffer) partial = buffer.ToString();
             return new ShellResult(-1, "Tiempo de espera agotado. " + partial, stopwatch.Elapsed);
@@ -121,7 +127,8 @@ public static class MacShell
         string command,
         IProgress<string>? progress = null,
         CancellationToken cancellationToken = default,
-        int timeoutMs = 600_000)
+        int timeoutMs = 600_000,
+        bool logStandardError = true)
     {
         var script = $"do shell script {AppleScriptQuote(command)} with administrator privileges without altering line endings";
         var startInfo = new ProcessStartInfo("/usr/bin/osascript")
@@ -138,7 +145,7 @@ public static class MacShell
         var stopwatch = Stopwatch.StartNew();
         using var process = new Process { StartInfo = startInfo };
         process.OutputDataReceived += (_, e) => { if (e.Data is not null) lock (buffer) buffer.AppendLine(e.Data); };
-        process.ErrorDataReceived += (_, e) => { if (e.Data is not null) { lock (buffer) buffer.AppendLine(e.Data); OmegaLog.Write("[sudo] " + e.Data); } };
+        process.ErrorDataReceived += (_, e) => { if (e.Data is not null) { lock (buffer) buffer.AppendLine(e.Data); if (logStandardError) OmegaLog.Write("[sudo] " + e.Data); } };
         cancellationToken.ThrowIfCancellationRequested();
         progress?.Report("osascript: solicitando permisos de administrador...");
 

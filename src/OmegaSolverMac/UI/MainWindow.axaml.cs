@@ -158,7 +158,17 @@ public partial class MainWindow : Window
 
     // ------------------------------------------------------------ tarjetas
 
-    private sealed record ActionCard(string TitleKey, string DescKey, Func<IProgress<string>, CancellationToken, Task> Run);
+    private sealed record ActionCard(string TitleKey, string DescKey, Func<IProgress<string>, CancellationToken, Task<OpResult>> Run)
+    {
+        public ActionCard(string titleKey, string descKey, Func<IProgress<string>, CancellationToken, Task> run)
+            : this(titleKey, descKey, async (p, ct) =>
+            {
+                await run(p, ct);
+                return new OpResult(true, "");
+            })
+        {
+        }
+    }
 
     private List<Border> BasicCards() => new()
     {
@@ -222,7 +232,7 @@ public partial class MainWindow : Window
         txtBadge.Text = BetaGate.Badge;
         lblLang.Text = MacLoc.L("St_Lang");
         lblTheme.Text = MacLoc.L("St_Theme");
-        chkLow.Content = MacLoc.L("St_LowMode");
+        ToolTip.SetTip(chkLow, MacLoc.L("St_LowMode"));
         btnExport.Content = "⤓ " + MacLoc.L("Beta_Export");
         btnModeBasic.Content = MacLoc.L("Mode_Basic");
         btnModeAdvanced.Content = MacLoc.L("Mode_Advanced");
@@ -311,9 +321,15 @@ public partial class MainWindow : Window
         });
         try
         {
-            await card.Run(progress, CancellationToken.None);
-            SetStatus("✔ " + title + " - " + MacLoc.L("Run_Ok"));
-            OmegaLog.Write("[OK] " + title);
+            var result = await card.Run(progress, CancellationToken.None);
+            string status = result.Ok ? MacLoc.L("Run_Ok") : result.Partial
+                ? SvcUtil.L3("Incompleto", "Incomplete", "Incompleto")
+                : SvcUtil.L3("No se pudo completar", "Could not complete", "Não foi possível concluir");
+            string summary = $"{title} - {status}";
+            SetStatus((result.Ok ? "✔ " : result.Partial ? "⚠ " : "✖ ") + summary);
+            OmegaLog.Write(result.Ok ? "[OK] " + title : (result.Partial ? "[!] " : "[X] ") + summary);
+            if (!string.IsNullOrEmpty(result.Message)) OmegaLog.Write(result.Message);
+            if (!string.IsNullOrEmpty(result.Detail)) OmegaLog.Write(result.Detail);
         }
         catch (Exception ex)
         {
@@ -334,20 +350,24 @@ public partial class MainWindow : Window
 
     // Acciones del Modo Básico
 
-    private async Task AllInOneAsync(IProgress<string> p, CancellationToken ct)
+    private async Task<OpResult> AllInOneAsync(IProgress<string> p, CancellationToken ct)
     {
         OmegaLog.Write("[*] " + MacLoc.L("Act_AllInOne"));
         var cleaned = await MacCleanup.CleanAsync(deep: false, includeTrash: true, p, ct);
-        await MacCleanup.FlushDnsAsync(p, ct);
-        await MacCleanup.PurgeMemoryAsync(p, ct);
-        ReportCleanup(p, cleaned);
+        var dns = await MacCleanup.FlushDnsAsync(p, ct);
+        var purge = await MacCleanup.PurgeMemoryAsync(p, ct);
+        var purgeDetail = $"{MacLoc.L("Act_Purge")}: {purge.Message}";
+        if (!string.IsNullOrWhiteSpace(purge.Detail))
+            purgeDetail += $" — {purge.Detail}";
+        bool ok = cleaned.Ok && dns.Ok && purge.Ok;
+        return new OpResult(ok, cleaned.Message, dns.Detail + "\n" + purgeDetail)
+        {
+            Partial = !ok && (cleaned.Ok || cleaned.Partial || dns.Ok || dns.Partial || purge.Ok)
+        };
     }
 
-    private async Task CachesAsync(IProgress<string> p, CancellationToken ct)
-    {
-        var cleaned = await MacCleanup.CleanAsync(deep: false, includeTrash: false, p, ct, includeLogs: false);
-        ReportCleanup(p, cleaned);
-    }
+    private Task<OpResult> CachesAsync(IProgress<string> p, CancellationToken ct) =>
+        MacCleanup.CleanAsync(deep: false, includeTrash: false, p, ct, includeLogs: false);
 
     private async Task TrashAsync(IProgress<string> p, CancellationToken ct)
     {
@@ -356,27 +376,14 @@ public partial class MainWindow : Window
         Report(p, await MacCleanup.EmptyTrashAsync(p, ct));
     }
 
-    private async Task LogsAsync(IProgress<string> p, CancellationToken ct)
-    {
-        var cleaned = await MacCleanup.CleanAsync(deep: false, includeTrash: false, p, ct, includeCaches: false);
-        ReportCleanup(p, cleaned);
-    }
+    private Task<OpResult> LogsAsync(IProgress<string> p, CancellationToken ct) =>
+        MacCleanup.CleanAsync(deep: false, includeTrash: false, p, ct, includeCaches: false);
 
-    private static void ReportCleanup(IProgress<string> p, (List<CleanItem> Items, long TotalBytes, bool Incomplete) cleaned)
-    {
-        p.Report(string.Format(MacLoc.L("Beta_Cleanup_Report"),
-            cleaned.Items.Sum(i => i.Files).ToString("N0"), ThemeManager.HumanizeBytes(cleaned.TotalBytes)));
-        if (cleaned.Incomplete)
-            throw new InvalidOperationException(SvcUtil.L3("Limpieza incompleta; el total solo incluye los destinos confirmados.",
-                "Cleanup incomplete; the total includes only confirmed targets.",
-                "Limpeza incompleta; o total inclui apenas os destinos confirmados."));
-    }
+    private Task<OpResult> PurgeAsync(IProgress<string> p, CancellationToken ct) =>
+        MacCleanup.PurgeMemoryAsync(p, ct);
 
-    private async Task PurgeAsync(IProgress<string> p, CancellationToken ct) =>
-        Report(p, await MacCleanup.PurgeMemoryAsync(p, ct));
-
-    private async Task DnsAsync(IProgress<string> p, CancellationToken ct) =>
-        Report(p, await MacCleanup.FlushDnsAsync(p, ct));
+    private Task<OpResult> DnsAsync(IProgress<string> p, CancellationToken ct) =>
+        MacCleanup.FlushDnsAsync(p, ct);
 
     // Acciones del Modo Avanzado
 
