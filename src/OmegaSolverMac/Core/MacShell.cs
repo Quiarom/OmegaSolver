@@ -80,6 +80,7 @@ public static class MacShell
 
     public static ShellResult RunSync(string command, int timeoutMs = 15_000)
     {
+        var stopwatch = Stopwatch.StartNew();
         try
         {
             var startInfo = new ProcessStartInfo(Zsh)
@@ -93,24 +94,23 @@ public static class MacShell
                 StandardErrorEncoding = Encoding.UTF8
             };
             using var process = new Process { StartInfo = startInfo };
+            if (!process.Start())
+                return new ShellResult(-1, "No se pudo iniciar /bin/zsh", stopwatch.Elapsed);
+
             var outTask = process.StandardOutput.ReadToEndAsync();
             var errTask = process.StandardError.ReadToEndAsync();
-            process.Start();
             if (!process.WaitForExit(timeoutMs))
             {
                 try { process.Kill(entireProcessTree: true); } catch { }
-                return new ShellResult(-1, "Tiempo de espera agotado.", stopwatchReset());
+                return new ShellResult(-1, "Tiempo de espera agotado.", stopwatch.Elapsed);
             }
-            TimeSpan elapsed() => TimeSpan.FromMilliseconds(0);
             string output = outTask.Result + errTask.Result;
-            return new ShellResult(process.ExitCode, output, elapsed());
+            return new ShellResult(process.ExitCode, output, stopwatch.Elapsed);
         }
         catch (Exception ex)
         {
-            return new ShellResult(-1, ex.Message, TimeSpan.Zero);
+            return new ShellResult(-1, ex.Message, stopwatch.Elapsed);
         }
-
-        static TimeSpan stopwatchReset() => TimeSpan.Zero;
     }
 
     /// <summary>
