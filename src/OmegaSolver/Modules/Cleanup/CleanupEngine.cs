@@ -282,10 +282,7 @@ public static partial class CleanupEngine
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
-            if (reportFailure is null)
-                RecordFailure("CheckProtectedPath", ex);
-            else
-                reportFailure("CheckProtectedPath", ex);
+            reportFailure?.Invoke("CheckProtectedPath", ex);
             return true;
         }
     }
@@ -294,8 +291,10 @@ public static partial class CleanupEngine
     {
         string diagnostic = $"[Cleanup] operation={operation} exception={ex.GetType().Name} code=0x{ex.HResult:X8}";
         string message = (measuring ? "Medicion incompleta: " : "Limpieza incompleta: ") + diagnostic;
-        report?.Errors.Add(message);
-        Log.Write(message);
+        if (report is not null)
+            report.Errors.Add(message);
+        else
+            Log.Write(message);
     }
 
     private static bool IsProtectedCustomPath(string path) =>
