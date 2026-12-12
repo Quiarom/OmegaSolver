@@ -340,15 +340,13 @@ public partial class MainWindow : Window
         var cleaned = await MacCleanup.CleanAsync(deep: false, includeTrash: true, p, ct);
         await MacCleanup.FlushDnsAsync(p, ct);
         await MacCleanup.PurgeMemoryAsync(p, ct);
-        p.Report(string.Format(MacLoc.L("Beta_Cleanup_Report"),
-            cleaned.Items.Sum(i => i.Files).ToString("N0"), ThemeManager.HumanizeBytes(cleaned.TotalBytes)));
+        ReportCleanup(p, cleaned);
     }
 
     private async Task CachesAsync(IProgress<string> p, CancellationToken ct)
     {
         var cleaned = await MacCleanup.CleanAsync(deep: false, includeTrash: false, p, ct, includeLogs: false);
-        p.Report(string.Format(MacLoc.L("Beta_Cleanup_Report"),
-            cleaned.Items.Sum(i => i.Files).ToString("N0"), ThemeManager.HumanizeBytes(cleaned.TotalBytes)));
+        ReportCleanup(p, cleaned);
     }
 
     private async Task TrashAsync(IProgress<string> p, CancellationToken ct)
@@ -361,8 +359,17 @@ public partial class MainWindow : Window
     private async Task LogsAsync(IProgress<string> p, CancellationToken ct)
     {
         var cleaned = await MacCleanup.CleanAsync(deep: false, includeTrash: false, p, ct, includeCaches: false);
+        ReportCleanup(p, cleaned);
+    }
+
+    private static void ReportCleanup(IProgress<string> p, (List<CleanItem> Items, long TotalBytes, bool Incomplete) cleaned)
+    {
         p.Report(string.Format(MacLoc.L("Beta_Cleanup_Report"),
             cleaned.Items.Sum(i => i.Files).ToString("N0"), ThemeManager.HumanizeBytes(cleaned.TotalBytes)));
+        if (cleaned.Incomplete)
+            throw new InvalidOperationException(SvcUtil.L3("Limpieza incompleta; el total solo incluye los destinos confirmados.",
+                "Cleanup incomplete; the total includes only confirmed targets.",
+                "Limpeza incompleta; o total inclui apenas os destinos confirmados."));
     }
 
     private async Task PurgeAsync(IProgress<string> p, CancellationToken ct) =>

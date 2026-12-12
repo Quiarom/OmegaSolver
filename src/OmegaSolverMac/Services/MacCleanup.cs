@@ -140,12 +140,13 @@ public static class MacCleanup
     }
 
     /// <summary>Limpieza real con reporte: caches de usuario/sistema, logs, papelera, navegadores, Xcode.</summary>
-    public static async Task<(List<CleanItem> Items, long TotalBytes)> CleanAsync(bool deep, bool includeTrash,
+    public static async Task<(List<CleanItem> Items, long TotalBytes, bool Incomplete)> CleanAsync(bool deep, bool includeTrash,
         IProgress<string>? progress = null, CancellationToken ct = default, bool includeCaches = true, bool includeLogs = true)
     {
         OmegaLog.Write($"[MacCleanup] CleanAsync inicio (deep={deep}, trash={includeTrash})");
         var items = new List<CleanItem>();
         long totalBytes = 0;
+        bool incomplete = false;
         try
         {
             var prunedRoots = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
@@ -175,7 +176,13 @@ public static class MacCleanup
                     {
                         case CleanMode.SystemCache:
                         case CleanMode.SystemLog:
-                            (files, bytes, skipped) = await ElevatedDeleteAsync(target.Mode, target.Label, progress, ct).ConfigureAwait(false);
+                            var elevated = await ElevatedDeleteAsync(target.Mode, target.Label, progress, ct).ConfigureAwait(false);
+                            if (elevated is null)
+                            {
+                                incomplete = true;
+                                continue;
+                            }
+                            (files, bytes, skipped) = elevated.Value;
                             break;
 
                         default: // Destinos de usuario: borrado en proceso (sin elevacion)
@@ -187,6 +194,11 @@ public static class MacCleanup
                 catch (Exception ex)
                 {
                     OmegaLog.Exception($"MacCleanup.CleanAsync({target.Label})", ex);
+                    if (target.Mode is CleanMode.SystemCache or CleanMode.SystemLog)
+                    {
+                        incomplete = true;
+                        continue;
+                    }
                     files = 0; bytes = 0; skipped = 0;
                 }
 
@@ -203,17 +215,17 @@ public static class MacCleanup
             }
 
             OmegaLog.Write($"[MacCleanup] CleanAsync fin: {items.Count} destinos, {SvcUtil.Bytes(totalBytes)} liberados");
-            return (items, totalBytes);
+            return (items, totalBytes, incomplete);
         }
         catch (OperationCanceledException)
         {
             OmegaLog.Write("[MacCleanup] CleanAsync cancelado");
-            return (items, totalBytes);
+            return (items, totalBytes, true);
         }
         catch (Exception ex)
         {
             OmegaLog.Exception("MacCleanup.CleanAsync", ex);
-            return (items, totalBytes);
+            return (items, totalBytes, true);
         }
     }
 
@@ -709,7 +721,7 @@ public static class MacCleanup
         printf 'OMEGA %d %d %d\n' "$files" "$bytes" "$skipped"
         """;
 
-    private static async Task<(int Files, long Bytes, int Skipped)> ElevatedDeleteAsync(
+    private static async Task<(int Files, long Bytes, int Skipped)?> ElevatedDeleteAsync(
         CleanMode mode, string label, IProgress<string>? progress, CancellationToken ct)
     {
         ct.ThrowIfCancellationRequested();
@@ -726,7 +738,7 @@ public static class MacCleanup
         }
 
         OmegaLog.Write($"[MacCleanup] Elevacion sin resultado ({r.ExitCode}): {r.Output.Trim()}");
-        return (0, 0, 0);
+        return null;
     }
 }
 
