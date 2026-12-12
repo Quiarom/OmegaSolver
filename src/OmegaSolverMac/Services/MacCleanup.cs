@@ -641,6 +641,7 @@ public static class MacCleanup
 
     private const string ElevatedCleanupScript = """
         zmodload zsh/stat || exit 1
+        setopt extendedglob
         root=$1
         action=$2
         integer files=0 bytes=0 skipped=0
@@ -668,11 +669,23 @@ public static class MacCleanup
         device=$rootInfo[device]
 
         if [[ $action == cache ]]; then
-          openFiles=$(/usr/sbin/lsof -nP -F0n 2>/dev/null) || exit 1
-          for field in "${(@0)openFiles}"; do
-            [[ $field == n/* ]] || continue
-            name=${field#n}
-            busy[${(L)name}]=1
+          openFiles=$(/usr/sbin/lsof -nP -F0tDi 2>/dev/null) || exit 1
+          currentType= currentDevice= currentInode=
+          # lsof uses NUL between fields and LF between records. Flush the last record too.
+          for field in "${(@0)openFiles}" $'\n'; do
+            if [[ $field == $'\n'* ]]; then
+              if [[ $currentType == REG ]]; then
+                [[ $currentDevice == 0x[[:xdigit:]]## && $currentInode == [0-9]## ]] || exit 1
+                busy[$((currentDevice & 0xffffffff)):$currentInode]=1
+              fi
+              currentType= currentDevice= currentInode=
+              field=${field#$'\n'}
+            fi
+            case $field in
+              t*) currentType=${field#t} ;;
+              D*) currentDevice=${field#D} ;;
+              i*) currentInode=${field#i} ;;
+            esac
           done
         fi
 
@@ -703,7 +716,7 @@ public static class MacCleanup
                 if [[ $action == log ]]; then
                   [[ $lower == *.log || $lower == *.gz ]] || continue
                   (( info[mtime] < now - 7 * 86400 )) || continue
-                elif [[ -n ${busy[$lower]} ]]; then
+                elif [[ -n ${busy[$((info[device] & 0xffffffff)):$info[inode]]} ]]; then
                   continue
                 fi
                 if trusted "$entry" "$info[uid]" "$info[mode]" && /bin/rm -- "$entry" 2>/dev/null; then
