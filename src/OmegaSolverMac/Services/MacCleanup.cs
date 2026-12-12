@@ -193,7 +193,6 @@ public static class MacCleanup
             {
                 ct.ThrowIfCancellationRequested();
                 progress?.Report(target.Label + "...");
-                OmegaLog.Write($"[MacCleanup] Destino: {target.Label}");
 
                 int files, errors = 0;
                 long bytes;
