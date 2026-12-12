@@ -27,12 +27,12 @@ $script:cert = $null
 # asi funciona aunque se ejecute desde otra carpeta o desde un explorador de archivos.
 if (-not $Root) {
     $dir = $PSScriptRoot
-    while ($dir -and -not (Test-Path (Join-Path $dir 'OmegaSolver.csproj'))) {
+    while ($dir -and -not (Test-Path (Join-Path $dir 'src\OmegaSolver\OmegaSolver.csproj'))) {
         $parent = Split-Path -Parent $dir
         if (-not $parent -or $parent -eq $dir) { $dir = $null; break }
         $dir = $parent
     }
-    if (-not $dir) { throw "No se encontro OmegaSolver.csproj subiendo desde $PSScriptRoot. Usa -Root para indicar la carpeta del proyecto." }
+    if (-not $dir) { throw "No se encontro src\OmegaSolver\OmegaSolver.csproj subiendo desde $PSScriptRoot. Usa -Root para indicar la raiz del repositorio." }
     $Root = $dir
 }
 $Root = (Resolve-Path $Root).Path

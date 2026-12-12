@@ -1,0 +1,5 @@
+<Solution>
+  <Project Path="src/OmegaSolver/Omega.Extensions.API/Omega.Extensions.API.csproj" />
+  <Project Path="src/OmegaSolver/Omega.Extensions.Host/Omega.Extensions.Host.csproj" />
+  <Project Path="src/OmegaSolver/OmegaSolver.csproj" />
+</Solution>

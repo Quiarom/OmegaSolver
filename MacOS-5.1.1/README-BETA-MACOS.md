@@ -11,6 +11,10 @@ compilable **cruzado desde Windows** (`build_mac_beta.ps1`) sin Xcode ni Mac.
 
 ## Arquitectura
 
+El proyecto Avalonia está en `src/OmegaSolverMac/`. El script de compilación,
+las instrucciones para testers y el control de acceso de la beta se conservan en
+`MacOS-5.1.1/`.
+
 ```
 OmegaSolverV5-MacBeta/
 ├── OmegaSolverMac/                 ← APP AVALONIA (macOS, multiplataforma pura)

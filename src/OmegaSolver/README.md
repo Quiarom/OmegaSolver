@@ -122,7 +122,7 @@ La V5 **no es un rediseño**: es la misma aplicación, portada pieza por pieza a
 ### 🗂️ Estructura del proyecto
 
 ```text
-OmegaSolverV5/
+src/OmegaSolver/
 ├── App.xaml / App.xaml.cs        arranque, mutex de instancia única, tema inicial
 ├── Cli.cs                        modos de consola (--version, --selftest, ...)
 ├── OmegaSolver.csproj            net10.0-windows · WPF · single-file
@@ -148,10 +148,10 @@ OmegaSolverV5/
 │   ├── store_*.json              catálogo de la tienda
 │   ├── manual_*.txt              manual básico/avanzado (3 idiomas)
 │   ├── winutil_manual_*.txt      manual de herramientas de uso rápido
-│   └── omega-*.b64               logos
-├── scripts/                      publish, instalador, firma, winget, benchmark
-└── installer/                    Inno Setup, licencia, notas, manifiestos winget
+    └── omega-*.b64               logos
 ```
+
+Los scripts de compilación y los archivos del instalador están en `scripts/` e `installer/`, en la raíz del repositorio.
 
 **68 archivos C#/XAML · ~13.700 líneas.** La lógica de Windows (SFC, DISM, CHKDSK, winget, Office ODT, puntos de restauración, red, registro) se ejecuta con APIs y procesos del sistema; PowerShell del sistema solo se usa para dos tareas puntuales (puntos de restauración y botones personalizados), nunca como dependencia de la app.
 
@@ -368,7 +368,7 @@ Requisitos: **.NET 10 SDK** y, para el instalador, **Inno Setup 6**.
 ```powershell
 git clone https://github.com/OMEGAALPHA10/OmegaSolver.git
 cd OmegaSolver
-dotnet build -c Release
+dotnet build OmegaSolver.slnx -c Release
 ```
 
 O con el script del proyecto, que además ejecuta el autotest y publica un único `.exe`:

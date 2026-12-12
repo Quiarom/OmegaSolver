@@ -16,7 +16,7 @@ Web oficial: <https://omegaalpha10.github.io/OmegaSolver/>
 | Debian / Ubuntu / Mint | `omegasolver_5.1.1_amd64.deb` | `sudo apt install ./omegasolver_5.1.1_amd64.deb` |
 | Fedora / RHEL / openSUSE | `omegasolver-5.1.1-1.x86_64.rpm` | `sudo dnf install ./omegasolver-5.1.1-1.x86_64.rpm` |
 | Cualquier distro | `OmegaSolverLinux-5.1.1.tar.gz` | Extraer y ejecutar `./OmegaSolverLinux` |
-| Windows | `OmegaSolver-5.1.1-win-x64` (ver [Windows-5.1.1](Windows-5.1.1/)) | Ejecutar `OmegaSolver.exe` (o compilar con .NET 10) |
+| Windows | `OmegaSolver-5.1.1-win-x64` (ver [Windows](src/OmegaSolver/)) | Ejecutar `OmegaSolver.exe` (o compilar con .NET 10) |
 | macOS (Apple Silicon) | ver [MacOS-5.1.1](MacOS-5.1.1/) | `dotnet publish` con el script incluido |
 | Homebrew (macOS/Linux) | `Formula/omega-solver.rb` | Ver abajo |
 
@@ -33,7 +33,14 @@ brew install --build-from-source \
 
 ```text
 OmegaSolver/
-├── Windows-5.1.1/        # Consola + GUI WPF (.NET 10)
+├── OmegaSolver.slnx      # Solución de Windows
+├── src/
+│   ├── OmegaSolver/      # Consola + GUI WPF (.NET 10)
+│   └── OmegaSolverMac/   # App Avalonia para macOS (.NET 10)
+├── installer/            # Instalador de Windows y manifiestos winget
+├── scripts/              # Publicación y firma de Windows
+├── tools/                # Herramientas de migración de Windows
+├── Windows-5.1.1/        # Windows PE y paquetes de extensiones
 ├── Linux-5.1.1/          # Consola + GUI Avalonia (.NET 10)
 ├── MacOS-5.1.1/          # Build beta Apple Silicon (scripts)
 ├── packaging/            # deb, rpm, AppImage, AUR (PKGBUILD), Flatpak, Homebrew
@@ -57,7 +64,7 @@ Requisitos: [.NET 10 SDK](https://dotnet.microsoft.com/download/dotnet/10.0)
 
 ```bash
 # Windows (GUI WPF)
-dotnet publish Windows-5.1.1/OmegaSolverGUI -c Release -r win-x64 --self-contained
+dotnet publish src/OmegaSolver/OmegaSolver.csproj -c Release -r win-x64 --self-contained
 
 # Linux (GUI Avalonia)
 dotnet publish Linux-5.1.1/OmegaSolverLinux -c Release -r linux-x64 --self-contained

@@ -7,7 +7,7 @@
 param()
 $ErrorActionPreference = 'Stop'
 $thisDir = Split-Path -Parent $MyInvocation.MyCommand.Path
-$proj = Join-Path $thisDir 'OmegaSolverMac\OmegaSolverMac.csproj'
+$proj = Join-Path $thisDir '..\src\OmegaSolverMac\OmegaSolverMac.csproj'
 $dist = Join-Path $thisDir 'dist_mac'
 $stamp = Get-Date -Format 'yyyyMMdd'
 $skipPublish = $args -contains '-SkipPublish'
@@ -36,7 +36,7 @@ foreach ($target in $rids) {
 # ---------- empaquetado .app ----------
 foreach ($target in $rids) {
     $rid = $target.rid
-    $exe = Join-Path $thisDir ("OmegaSolverMac\bin\Release\net10.0\{0}\publish\OmegaSolver" -f $rid)
+    $exe = Join-Path (Split-Path -Parent $proj) ("bin\Release\net10.0\{0}\publish\OmegaSolver" -f $rid)
     if (-not (Test-Path $exe)) { throw "No se encontro el binario: $exe" }
 
     $appDir = Join-Path $dist ("OmegaSolver_Beta_{0}_{1}.app" -f $stamp, $rid)

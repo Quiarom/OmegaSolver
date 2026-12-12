@@ -8,7 +8,7 @@
 
 param(
     [string]$ModularRoot = 'C:\Users\ARMON\Desktop\OMEGASOLVER MODULAR',
-    [string]$OutDir = (Join-Path $PSScriptRoot '..\Resources')
+    [string]$OutDir = (Join-Path $PSScriptRoot '..\src\OmegaSolver\Resources')
 )
 
 $ErrorActionPreference = 'Stop'

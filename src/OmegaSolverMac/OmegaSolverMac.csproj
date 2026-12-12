@@ -36,6 +36,7 @@
   </ItemGroup>
 
   <ItemGroup>
+    <Compile Include="..\..\MacOS-5.1.1\OmegaSolverMac\Beta\BetaGate.cs" Link="Beta\BetaGate.cs" />
     <!-- Mismos recursos embebidos que la V5 de Windows, mismos LogicalName. -->
     <EmbeddedResource Include="Assets\strings.json" LogicalName="OmegaSolver.Resources.strings.json" />
     <EmbeddedResource Include="Assets\strings_v5.json" LogicalName="OmegaSolver.Resources.strings_v5.json" />

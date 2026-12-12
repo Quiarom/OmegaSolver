@@ -41,6 +41,7 @@ if (-not (Test-Path (Join-Path $PkgDir "extension.json"))) { throw "No existe ex
 
 # --- localizar los DLL compilados (bin del proyecto de la extension) ---
 $root = $PSScriptRoot
+$windowsSource = Join-Path $root '..\src\OmegaSolver'
 if (-not $DllExt) {
     $projName = "Omega.Extensions." + $InstallDirName
     $candidate = Join-Path $root ($projName + "\bin\Release\netstandard2.0\" + $projName + ".dll")
@@ -48,8 +49,8 @@ if (-not $DllExt) {
     $DllExt = $candidate
 }
 if (-not $DllApi) {
-    $candidate = Join-Path $root "Omega.Extensions.API\bin\Release\netstandard2.0\Omega.Extensions.API.dll"
-    if (-not (Test-Path $candidate)) { $candidate = Join-Path $root "Omega.Extensions.API\bin\Debug\netstandard2.0\Omega.Extensions.API.dll" }
+    $candidate = Join-Path $windowsSource "Omega.Extensions.API\bin\Release\netstandard2.0\Omega.Extensions.API.dll"
+    if (-not (Test-Path $candidate)) { $candidate = Join-Path $windowsSource "Omega.Extensions.API\bin\Debug\netstandard2.0\Omega.Extensions.API.dll" }
     $DllApi = $candidate
 }
 $isDataOnly = $false
@@ -87,7 +88,7 @@ $sig = $rsa.SignData($data, [System.Security.Cryptography.HashAlgorithmName]::SH
 Write-Host ("Firmado con: " + $cert.Subject + " (huella " + $cert.Thumbprint + ")") -ForegroundColor Green
 
 # --- verificacion con la clave publica embebida (OmegaSolver.cer del repo) ---
-$cerPath = Join-Path $root "Omega.Extensions.Host\Resources\OmegaSolver.cer"
+$cerPath = Join-Path $windowsSource "Omega.Extensions.Host\Resources\OmegaSolver.cer"
 $pub = New-Object System.Security.Cryptography.X509Certificates.X509Certificate2($cerPath)
 $pubRsa = [System.Security.Cryptography.X509Certificates.RSACertificateExtensions]::GetRSAPublicKey($pub)
 $ok = $pubRsa.VerifyData($data, $sig, [System.Security.Cryptography.HashAlgorithmName]::SHA256,
