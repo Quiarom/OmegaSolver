@@ -7,7 +7,8 @@ public sealed record OpResult(bool Ok, string Message, string Detail = "");
 
 public sealed record CleanItem(string Label, int Files, long Bytes);
 
-public sealed record CleanupPreviewItem(string Label, string Path, int Files, long Bytes);
+public sealed record CleanupPreviewItem(string Label, string Path, int Files, long Bytes, int Excluded, int Errors,
+    bool RequiresElevation = false);
 
 public sealed record ProcessInfo(int Pid, int Ppid, double Cpu, double MemPct, long RssBytes, string State, string Command);
 

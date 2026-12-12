@@ -194,7 +194,7 @@ public partial class MainWindow : Window
             Padding = new Avalonia.Thickness(14, 6),
             Background = Res("ThemeCleanBackground")
         };
-        button.Click += (_, _) => _ = RunWithOverlay(card, button);
+        button.Click += (_, _) => _ = RunCardAsync(card, button);
         var stack = new StackPanel { Spacing = 8 };
         stack.Children.Add(title);
         stack.Children.Add(desc);
@@ -351,9 +351,10 @@ public partial class MainWindow : Window
 
     private async Task TrashAsync(IProgress<string> p, CancellationToken ct)
     {
-        var (files, bytes) = await MacCleanup.MeasureTrashAsync();
-        p.Report($"~/.Trash: {files} archivos, {ThemeManager.HumanizeBytes(bytes)}");
-        Report(p, await MacCleanup.EmptyTrashAsync(p, ct));
+        var result = await MacCleanup.EmptyTrashAsync(p, ct);
+        Report(p, result);
+        if (!result.Ok)
+            throw new InvalidOperationException($"{MacLoc.L("Cleanup_TrashIncomplete")} {result.Detail}");
     }
 
     private async Task LogsAsync(IProgress<string> p, CancellationToken ct)
