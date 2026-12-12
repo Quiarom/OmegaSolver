@@ -64,7 +64,7 @@ public static class OmegaLog
         try
         {
             foreach (var file in System.IO.Directory.GetFiles(BetaDirectory, "beta_*.log")
-                .OrderBy(f => f).Take(14))
+                .OrderBy(f => f, StringComparer.Ordinal).TakeLast(14))
             {
                 sb.AppendLine($"----- {Path.GetFileName(file)} -----");
                 sb.AppendLine(File.ReadAllText(file));
