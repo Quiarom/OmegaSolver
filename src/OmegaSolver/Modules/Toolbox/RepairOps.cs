@@ -235,10 +235,12 @@ public static class RepairOps
             if (!Confirm.Action(Loc.Get("Confirm_FullRepair_Title"), Loc.Get("Confirm_FullRepair_Message"))) return;
             var info = DriveService.Selected();
 
-            await TaskRunner.RunProcessAsync(Owner, Loc.Get("Task_FullRepair_Title"), Steps("Task_FullRepair_Step", 6),
-                (_, _) =>
+            string? cancellationNotice = null;
+            bool completed = await TaskRunner.RunProcessAsync(Owner, Loc.Get("Task_FullRepair_Title"), Steps("Task_FullRepair_Step", 6),
+                (_, ct) =>
                 {
-                    CleanupOps.BasicTempCleanup();
+                    RunFullRepairTempStep(CleanupOps.BasicTempCleanup, info is not null, ct,
+                        notice => cancellationNotice = notice);
                     SystemTools.Hidden("ipconfig.exe", "/flushdns");
                     var processes = new List<Process?>();
                     if (info is not null)
@@ -248,11 +250,29 @@ public static class RepairOps
                     }
                     return Task.FromResult(processes.ToArray());
                 }, 900, Loc.Get("Task_FullRepair_Title"));
+            if (!completed && cancellationNotice is not null)
+                Log.Write(cancellationNotice);
         }
         catch (Exception ex)
         {
             Log.Write(Loc.Get("Log_TaskError", ex.Message));
             Ui.ShowTaskError("Reparacion Completa", ex);
+        }
+    }
+
+    internal static void RunFullRepairTempStep(Action<CancellationToken> cleanTemp, bool repairDisk,
+        CancellationToken token, Action<string> reportCancellation)
+    {
+        try
+        {
+            cleanTemp(token);
+            token.ThrowIfCancellationRequested();
+        }
+        catch (OperationCanceledException)
+        {
+            string steps = repairDisk ? "DNS, SFC y DISM" : "DNS";
+            reportCancellation($"[WARN] Reparacion completa cancelada durante Temporales. Pasos no iniciados: {steps}.");
+            throw;
         }
     }
 

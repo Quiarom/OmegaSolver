@@ -249,6 +249,36 @@ public class CleanupPreviewTests
     }
 
     [Fact]
+    public async Task OneClickDeadlinePreservesPartialPrefetchTotalsAndRestoresServices()
+    {
+        using var fixture = new Fixture();
+        using var deadline = new CancellationTokenSource();
+        for (int i = 0; i < 300; i++) fixture.Write($"{i}.bin");
+        var calls = new List<string>();
+
+        var result = await CleanupOps.ApplyOneClickPreviewAsync(new CleanupPlan([], []),
+            () => calls.Add("stop"),
+            () => CleanupOps.CleanPrefetchAsync(fixture.Target, new CancelOnProgress(deadline), deadline.Token),
+            () => { calls.Add("dns"); return true; },
+            () => { calls.Add("recycle"); return true; },
+            () => calls.Add("restore"),
+            deadline.Token);
+
+        Assert.True(result.TimedOut);
+        Assert.Equal(["stop", "restore"], calls);
+        Assert.Contains("CleanupPreview_StepPrefetch", result.FailedSteps);
+        var item = Assert.Single(result.Report);
+        Assert.Equal(250, item.Files);
+        Assert.Equal(1000 / 1048576d, item.MB);
+        Assert.Equal(50, Directory.GetFiles(fixture.Root).Length);
+    }
+
+    private sealed class CancelOnProgress(CancellationTokenSource deadline) : IProgress<string>
+    {
+        public void Report(string _) => deadline.Cancel();
+    }
+
+    [Fact]
     public async Task OneClickApplyRestoresServicesWhenDescribedStepThrows()
     {
         var plan = new CleanupPlan([], []);
