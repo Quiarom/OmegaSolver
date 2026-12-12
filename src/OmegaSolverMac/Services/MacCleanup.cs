@@ -466,7 +466,12 @@ public static class MacCleanup
                 continue;
 
             IEnumerable<FileSystemInfo> entries;
-            try { entries = new DirectoryInfo(current).EnumerateFileSystemInfos(); }
+            try
+            {
+                var directory = new DirectoryInfo(current);
+                if (directory.LinkTarget is not null) { skipped++; continue; }
+                entries = directory.EnumerateFileSystemInfos();
+            }
             catch { continue; } // sin permiso para listar: se omite
 
             foreach (var entry in entries)
@@ -508,8 +513,9 @@ public static class MacCleanup
             ct.ThrowIfCancellationRequested();
             try
             {
-                if (Directory.Exists(dir) && !Directory.EnumerateFileSystemEntries(dir).Any())
-                    Directory.Delete(dir, recursive: false);
+                var directory = new DirectoryInfo(dir);
+                if (directory.LinkTarget is null && directory.Exists && !directory.EnumerateFileSystemInfos().Any())
+                    directory.Delete(recursive: false);
             }
             catch { } // en uso: se deja para la proxima
         }
@@ -534,7 +540,12 @@ public static class MacCleanup
                 continue;
 
             IEnumerable<FileSystemInfo> entries;
-            try { entries = new DirectoryInfo(current).EnumerateFileSystemInfos(); }
+            try
+            {
+                var directory = new DirectoryInfo(current);
+                if (directory.LinkTarget is not null) continue;
+                entries = directory.EnumerateFileSystemInfos();
+            }
             catch { continue; }
 
             foreach (var entry in entries)
