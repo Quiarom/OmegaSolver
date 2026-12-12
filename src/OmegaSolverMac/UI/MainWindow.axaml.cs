@@ -235,7 +235,7 @@ public partial class MainWindow : Window
             {
                 title.Text = MacLoc.L(titleKey);
                 desc.Text = MacLoc.L(descKey);
-                button.Content = "▶ " + MacLoc.L("Run_Ok");
+                button.Content = "▶ " + MacLoc.L("Run_Action");
             }
         }
     }
