@@ -41,9 +41,10 @@ public static class CleanupOps
         errors.AddRange(report.Errors);
     }
 
-    private static void LogCleanupErrors(List<string> errors)
+    internal static void LogCleanupErrors(IEnumerable<string> errors, string prefix = "")
     {
-        if (errors.Count > 0) Log.Write(string.Join(Environment.NewLine, errors));
+        foreach (string[] batch in errors.Chunk(32))
+            Log.Write(prefix + string.Join(Environment.NewLine + prefix, batch));
     }
 
     /// <summary>Write-OmegaCleanReport.</summary>

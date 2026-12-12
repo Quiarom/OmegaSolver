@@ -143,13 +143,13 @@ public static class AutoClean
                 int filesBefore = 0;
                 try { (before, filesBefore) = SystemTools.FolderStats(full); } catch { }
 
-                CleanupReport report = await CleanupEngine.RunAsync(
-                    new[] { target with { Path = full, Label = full } }, null, CancellationToken.None);
-                if (report.Errors.Count > 0)
+                CleanupReport report = await Task.Run(async () =>
                 {
-                    const string prefix = "[AUTOCLEAN] ";
-                    await Task.Run(() => Log.Write(prefix + string.Join(Environment.NewLine + prefix, report.Errors)));
-                }
+                    var result = await CleanupEngine.RunAsync(
+                        new[] { target with { Path = full, Label = full } }, null, CancellationToken.None);
+                    CleanupOps.LogCleanupErrors(result.Errors, "[AUTOCLEAN] ");
+                    return result;
+                });
 
                 long freedBytes = Math.Max(0, before - SystemTools.FolderSize(full));
                 double mb = Math.Round(freedBytes / 1048576d, 2);
