@@ -91,6 +91,7 @@ public partial class MainWindow
         };
         apply.Click += (_, _) => dialog.Close(true);
         var footer = new StackPanel { Spacing = 10 };
+        if (all || !trash) footer.Children.Add(Text(MacLoc.L("Cleanup_UnmeasuredFiles")));
         footer.Children.Add(Text(MacLoc.L("Cleanup_Warning")));
         footer.Children.Add(new StackPanel
         {
