@@ -123,10 +123,10 @@ public static class MacShell
         CancellationToken cancellationToken = default,
         int timeoutMs = 600_000)
     {
-        var script = $"do shell script {AppleScriptQuote(command)} with administrator privileges";
-        var args = $"-e {AppleScriptQuote(script)}";
-        var startInfo = new ProcessStartInfo("/usr/bin/osascript", args)
+        var script = $"do shell script {AppleScriptQuote(command)} with administrator privileges without altering line endings";
+        var startInfo = new ProcessStartInfo("/usr/bin/osascript")
         {
+            ArgumentList = { "-e", script },
             UseShellExecute = false,
             CreateNoWindow = true,
             RedirectStandardOutput = true,
@@ -160,5 +160,6 @@ public static class MacShell
     }
 
     private static string AppleScriptQuote(string text) =>
-        "\"" + text.Replace("\\", "\\\\").Replace("\"", "\\\"") + "\"";
+        "\"" + text.Replace("\\", "\\\\").Replace("\"", "\\\"")
+            .Replace("\r", "\\r").Replace("\n", "\\n") + "\"";
 }
