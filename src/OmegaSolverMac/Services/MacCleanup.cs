@@ -726,7 +726,12 @@ public static class MacCleanup
     {
         ct.ThrowIfCancellationRequested();
         progress?.Report(label + ": " + SvcUtil.L3("solicitando permisos de administrador...", "requesting administrator permission...", "solicitando permissão de administrador..."));
-        var r = await MacShell.RunElevatedAsync(BuildElevatedCleanupCommand(mode), null, ct, 600_000).ConfigureAwait(false);
+        string root = mode == CleanMode.SystemCache ? SystemCacheRoot : SystemLogRoot;
+        string prompt = label + " (" + root + "): " + SvcUtil.L3(
+            "La limpieza puede borrar archivos que no aparecen en la vista previa.",
+            "Cleanup may delete files not shown in the preview.",
+            "A limpeza pode apagar arquivos que não aparecem na prévia.");
+        var r = await MacShell.RunElevatedAsync(BuildElevatedCleanupCommand(mode), null, ct, prompt: prompt).ConfigureAwait(false);
         var fields = r.Output.Trim().Split(' ');
         if (r.Success && fields is ["OMEGA", var fileCount, var byteCount, var skippedCount] &&
             int.TryParse(fileCount, NumberStyles.None, CultureInfo.InvariantCulture, out int files) &&
