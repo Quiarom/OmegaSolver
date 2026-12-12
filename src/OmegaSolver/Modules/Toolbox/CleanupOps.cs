@@ -33,11 +33,34 @@ public static class CleanupOps
         return new CleanItem(path, count, Math.Round(bytes / 1048576d, 2));
     }
 
-    private static async Task DeleteContentsAsync(string path, CancellationToken ct)
+    private static async Task DeleteContentsAsync(string path, List<string> errors, CancellationToken ct)
     {
+        ct.ThrowIfCancellationRequested();
         if (!Directory.Exists(path)) return;
         SystemTools.TakeOwnership(path);
-        await CleanupEngine.RunAsync(new[] { new CleanupTarget(path, path, false) }, null, ct);
+        await CollectCleanupWarningsAsync(errors,
+            report => CleanupEngine.RunAsync([new CleanupTarget(path, path, false)], null, ct, report));
+    }
+
+    internal static async Task<CleanupReport> CollectCleanupWarningsAsync(
+        List<string> errors, Func<CleanupReport, Task> cleanup)
+    {
+        var report = new CleanupReport();
+        try
+        {
+            await cleanup(report).ConfigureAwait(false);
+            return report;
+        }
+        finally
+        {
+            errors.AddRange(report.Errors);
+        }
+    }
+
+    internal static void LogCleanupErrors(IEnumerable<string> errors, string prefix = "")
+    {
+        foreach (string[] batch in errors.Chunk(32))
+            Log.Write(prefix + string.Join(Environment.NewLine + prefix, batch));
     }
 
     /// <summary>Write-OmegaCleanReport.</summary>
@@ -76,11 +99,12 @@ public static class CleanupOps
 
     // ---------- Temporales ----------
 
-    private static List<CleanItem> CollectBasicTemp()
+    private static List<CleanItem> CollectBasicTemp(List<string> errors, CancellationToken ct)
     {
         var items = new List<CleanItem>();
         foreach (var path in new[] { Path.GetTempPath(), Path.Combine(WinDir, "Temp") })
         {
+            ct.ThrowIfCancellationRequested();
             if (string.IsNullOrWhiteSpace(path)) continue;
             if (Directory.Exists(path))
             {
@@ -94,24 +118,27 @@ public static class CleanupOps
             }
         }
 
-        items.AddRange(CleanCustomPaths(null));
+        items.AddRange(CleanCustomPaths(null, errors, ct));
         return items;
     }
 
     /// <summary>Start-BasicTempCleanup (incluye reporte en el log).</summary>
-    public static void BasicTempCleanup()
+    public static void BasicTempCleanup(CancellationToken ct)
     {
+        var errors = new List<string>();
         Log.Write(Loc.Get("Clean_Basic_Start"));
         try
         {
-            WriteReport(CollectBasicTemp());
-            Log.Write(Loc.Get("Clean_Basic_Done"));
+            WriteReport(CollectBasicTemp(errors, ct));
+            if (errors.Count == 0) Log.Write(Loc.Get("Clean_Basic_Done"));
         }
-        catch (Exception ex) { Log.Write(Loc.Get("Clean_Error", ex.Message)); }
+        catch (Exception ex) when (ex is not OperationCanceledException) { Log.Write(Loc.Get("Clean_Error", ex.Message)); }
+        finally { LogCleanupErrors(errors); }
     }
 
     public static async Task TempAsync()
     {
+        var errors = new List<string>();
         try
         {
             if (Owner is null) return;
@@ -119,13 +146,13 @@ public static class CleanupOps
             DateTime started = DateTime.Now;
             List<CleanItem>? items = null;
             await TaskRunner.RunAsync(Owner, Loc.Get("Task_Temp_Title"), Steps("Task_Temp_Step", 3),
-                async (_, ct) => items = await Task.Run(CollectBasicTemp, ct),
+                async (_, ct) => items = await Task.Run(() => CollectBasicTemp(errors, ct), ct),
                 600, Loc.Get("Task_Temp_Title"));
             if (items is not null)
             {
                 WriteReport(items);
                 CleanupReportWindow.Show(Owner, items, Loc.Get("Task_Temp_Title"), started, DateTime.Now - started);
-                Log.Write(Loc.Get("Clean_Basic_Done"));
+                if (errors.Count == 0) Log.Write(Loc.Get("Clean_Basic_Done"));
                 _ = DiagnosticsService.RunAsync(false);
             }
         }
@@ -134,12 +161,14 @@ public static class CleanupOps
             Log.Write(Loc.Get("Log_TaskError", ex.Message));
             Ui.ShowTaskError("Limpiar Temporales", ex);
         }
+        finally { LogCleanupErrors(errors); }
     }
 
     // ---------- Limpieza profunda ----------
 
     public static async Task DeepCleanAsync()
     {
+        var errors = new List<string>();
         bool backupSaved = false;
         try
         {
@@ -163,7 +192,7 @@ public static class CleanupOps
                 {
                     try
                     {
-                        items = await Task.Run(() => DeepCleanWork(progress, ct), ct);
+                        items = await Task.Run(() => DeepCleanWork(progress, errors, ct), ct);
                     }
                     catch
                     {
@@ -202,9 +231,10 @@ public static class CleanupOps
             Log.Write(Loc.Get("Log_TaskError", ex.Message));
             Ui.ShowTaskError("Limpieza Profunda", ex);
         }
+        finally { LogCleanupErrors(errors); }
     }
 
-    private static List<CleanItem> DeepCleanWork(IProgress<string> progress, CancellationToken ct)
+    private static List<CleanItem> DeepCleanWork(IProgress<string> progress, List<string> errors, CancellationToken ct)
     {
         var items = new List<CleanItem>();
         var saved = new Dictionary<string, string?>();
@@ -235,10 +265,11 @@ public static class CleanupOps
             if (string.IsNullOrWhiteSpace(path) || !Directory.Exists(path)) continue;
             progress.Report("Limpiando: " + path);
             var item = Measure(path);
-            DeleteContentsAsync(path, ct).GetAwaiter().GetResult();
+            DeleteContentsAsync(path, errors, ct).GetAwaiter().GetResult();
             items.Add(item);
         }
 
+        ct.ThrowIfCancellationRequested();
         progress.Report("Vaciando papelera de reciclaje...");
         CleanupEngine.EmptyRecycleBin();
         items.Add(new CleanItem(null, 0, 0, RecycleBin: true));
@@ -251,7 +282,7 @@ public static class CleanupOps
                 SystemTools.StartService(name);
         }
 
-        items.AddRange(CleanCustomPaths(progress));
+        items.AddRange(CleanCustomPaths(progress, errors, ct));
         return items;
     }
 
@@ -438,21 +469,40 @@ public static class CleanupOps
 
     private static async Task<(bool Completed, CleanItem? Item)> CleanPrefetchAsync(CancellationToken token)
     {
+        token.ThrowIfCancellationRequested();
         string path = Path.Combine(WinDir, "Prefetch");
         using var lease = CleanupPreviewAccess.LockDirectory(path, out string reason);
         if (lease is null) return (reason == "CleanupPreview_OmitMissing", null);
 
         token.ThrowIfCancellationRequested();
         SystemTools.TakeOwnership(path);
-        var result = await CleanupEngine.RunAsync([new CleanupTarget(path, path, false)], null, token);
-        return (result.Errors.Count == 0 && result.FilesSkipped == 0,
-            new CleanItem(path, result.FilesDeleted, result.BytesFreed / 1048576d));
+        return await CleanPrefetchAsync(new CleanupTarget(path, path, false), null, token);
+    }
+
+    internal static async Task<(bool Completed, CleanItem? Item)> CleanPrefetchAsync(
+        CleanupTarget target, IProgress<string>? progress, CancellationToken token)
+    {
+        var report = new CleanupReport();
+        CleanItem Summarize() => new(target.Path, report.FilesDeleted, report.BytesFreed / 1048576d);
+
+        try
+        {
+            await CleanupEngine.RunAsync([target], progress, token, report);
+        }
+        catch (OperationCanceledException) when (token.IsCancellationRequested)
+        {
+            return (false, report.FilesDeleted > 0 ? Summarize() : null);
+        }
+
+        return (report.Errors.Count == 0 && report.FilesSkipped == 0, Summarize());
     }
 
     // ---------- Rutas personalizadas ----------
 
-    private static IEnumerable<CleanItem> CleanCustomPaths(IProgress<string>? progress)
+    private static IEnumerable<CleanItem> CleanCustomPaths(
+        IProgress<string>? progress, List<string> errors, CancellationToken ct)
     {
+        ct.ThrowIfCancellationRequested();
         var items = new List<CleanItem>();
         List<string> configured;
         try { configured = Settings.Load().CustomCleanPaths ?? new List<string>(); }
@@ -460,14 +510,16 @@ public static class CleanupOps
 
         foreach (var raw in configured)
         {
+            ct.ThrowIfCancellationRequested();
             if (!CleanupTargets.TryGetSafeCustomPath(raw, out string full)) continue;
 
             progress?.Report("Limpiando: " + full);
             var target = new CleanupTarget(full, full, false) { IsCustom = true };
-            var report = CleanupEngine.RunAsync(
-                new[] { target }, null, CancellationToken.None).GetAwaiter().GetResult();
+            var report = CollectCleanupWarningsAsync(errors,
+                partial => CleanupEngine.RunAsync([target], null, ct, partial)).GetAwaiter().GetResult();
             items.Add(new CleanItem(full, report.FilesDeleted, Math.Round(report.BytesFreed / 1048576d, 2)));
         }
+        ct.ThrowIfCancellationRequested();
         return items;
     }
 

@@ -1,11 +1,59 @@
+using System.Collections.Concurrent;
 using OmegaSolver.Core;
+using OmegaSolver.Features;
 using OmegaSolver.Modules.Cleanup;
+using OmegaSolver.Modules.Toolbox;
 using Xunit;
 
 namespace OmegaSolver.Tests;
 
 public class CustomCleanupEngineTests
 {
+    [Theory]
+    [InlineData(true, "DNS, SFC y DISM")]
+    [InlineData(false, "DNS")]
+    public void FullRepairReportsStepsNotStartedWhenTempCleanupCancels(bool repairDisk, string steps)
+    {
+        using var cts = new CancellationTokenSource();
+        string? notice = null;
+        var cancelled = Assert.ThrowsAny<OperationCanceledException>(() =>
+            RepairOps.RunFullRepairTempStep(token =>
+            {
+                cts.Cancel();
+                token.ThrowIfCancellationRequested();
+            }, repairDisk, cts.Token, message => notice = message));
+
+        Assert.Equal(cts.Token, cancelled.CancellationToken);
+        Assert.Equal($"[WARN] Reparacion completa cancelada durante Temporales. Pasos no iniciados: {steps}.", notice);
+    }
+
+    [Theory]
+    [InlineData(true, "incompleta")]
+    [InlineData(false, "completada")]
+    public void AutoCleanSummaryReflectsErrors(bool hadErrors, string status)
+    {
+        Assert.Equal($"[AUTOCLEAN] Autolimpieza {status}: 2 ruta(s), 1 MB liberados",
+            AutoClean.FormatSummary(2, 1, hadErrors));
+    }
+
+    [Theory]
+    [InlineData(300, 50)]
+    [InlineData(250, 0)]
+    public async Task CleanupPropagatesCancellationFromProgress(int fileCount, int remaining)
+    {
+        using var fixture = new TestDirectory();
+        using var cts = new CancellationTokenSource();
+        for (int i = 0; i < fileCount; i++)
+            File.WriteAllText(Path.Combine(fixture.Path, $"file-{i}.txt"), "fixture");
+
+        var progress = new InlineProgress(cts.Cancel);
+        var cancelled = await Assert.ThrowsAnyAsync<OperationCanceledException>(() =>
+            CleanupEngine.RunAsync([new(fixture.Path, "fixture", false)], progress, cts.Token));
+
+        Assert.Equal(cts.Token, cancelled.CancellationToken);
+        Assert.Equal(remaining, Directory.GetFiles(fixture.Path).Length);
+    }
+
     [Theory]
     [InlineData(true)]
     [InlineData(false)]
@@ -25,6 +73,50 @@ public class CustomCleanupEngineTests
         Assert.Empty(report.Errors);
         Assert.Equal(!custom, File.Exists(file));
         Assert.Equal(custom ? 1 : 0, report.FilesDeleted);
+    }
+
+    [Fact]
+    public async Task InterruptedCleanupLogsWarningFromTheSameTarget()
+    {
+        using var fixture = new TestDirectory();
+        using var deadline = new CancellationTokenSource();
+        File.WriteAllText(Path.Combine(fixture.Path, "first.bin"), "fixture");
+        File.WriteAllText(Path.Combine(fixture.Path, "second.bin"), "fixture");
+        var target = new CleanupTarget(fixture.Path, "fixture", false) { IsCustom = true };
+        var errors = new List<string>();
+        var emitted = new ConcurrentQueue<string>();
+        const string diagnostic = "operation=CheckProtectedPath exception=IOException code=0x8004A121";
+        int checkedEntries = 0;
+
+        void OnLogLine(string line)
+        {
+            if (line.Contains(diagnostic, StringComparison.Ordinal)) emitted.Enqueue(line);
+        }
+
+        Log.Line += OnLogLine;
+        try
+        {
+            var cancelled = await Assert.ThrowsAnyAsync<OperationCanceledException>(() =>
+                CleanupOps.CollectCleanupWarningsAsync(errors, report =>
+                    CleanupEngine.RunAsync([target], null, _ =>
+                    {
+                        if (++checkedEntries == 1)
+                            throw new IOException(fixture.Path, unchecked((int)0x8004A121));
+                        deadline.Cancel();
+                        return true;
+                    }, deadline.Token, report)));
+
+            Assert.Equal(deadline.Token, cancelled.CancellationToken);
+            Assert.Empty(emitted);
+            CleanupOps.LogCleanupErrors(errors);
+            string logged = Assert.Single(emitted);
+            Assert.Contains(diagnostic, logged);
+            Assert.DoesNotContain(fixture.Path, logged);
+        }
+        finally
+        {
+            Log.Line -= OnLogLine;
+        }
     }
 
     [Theory]
