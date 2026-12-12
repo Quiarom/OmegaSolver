@@ -74,3 +74,32 @@ jobs:
           name: windows-test-results
           path: ${{ runner.temp }}/test-results/*.trx
           if-no-files-found: error
+
+  macos:
+    name: macOS / .NET 10
+    runs-on: macos-latest
+    timeout-minutes: 20
+    defaults:
+      run:
+        shell: bash
+
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up .NET SDK
+        uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          dotnet-version: '10.0.x'
+
+      - name: Build
+        run: dotnet build src/OmegaSolverMac/OmegaSolverMac.csproj -c Release -warnaserror
+
+      - name: Validate framework-dependent publish
+        run: |
+          for rid in osx-arm64 osx-x64; do
+            dotnet publish src/OmegaSolverMac/OmegaSolverMac.csproj -c Release -warnaserror \
+              --runtime "$rid" --self-contained false --output "$RUNNER_TEMP/publish-$rid"
+          done
