@@ -121,11 +121,9 @@ public static class MacShell
         string command,
         IProgress<string>? progress = null,
         CancellationToken cancellationToken = default,
-        int timeoutMs = 600_000,
-        string? prompt = null)
+        int timeoutMs = 600_000)
     {
-        var promptClause = prompt is null ? "" : $" with prompt {AppleScriptQuote(prompt)}";
-        var script = $"do shell script {AppleScriptQuote(command)}{promptClause} with administrator privileges without altering line endings";
+        var script = $"do shell script {AppleScriptQuote(command)} with administrator privileges without altering line endings";
         var startInfo = new ProcessStartInfo("/usr/bin/osascript")
         {
             ArgumentList = { "-e", script },
