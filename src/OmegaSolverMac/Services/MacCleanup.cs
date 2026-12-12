@@ -196,6 +196,17 @@ public static class MacCleanup
             OmegaLog.Write($"[X] {label}: {reason}");
         }
 
+        void ReportException(string label, Exception error)
+        {
+            string reason = error switch
+            {
+                UnauthorizedAccessException => SvcUtil.L3("Acceso denegado", "Access denied", "Acesso negado"),
+                IOException => SvcUtil.L3("Error de E/S", "I/O error", "Erro de E/S"),
+                _ => SvcUtil.L3("Error de limpieza", "Cleanup error", "Erro de limpeza")
+            };
+            ReportError(label, $"{reason} ({error.GetType().Name}, 0x{error.HResult:X8})");
+        }
+
         bool Includes(CleanMode mode) => mode switch
         {
             CleanMode.UserLog or CleanMode.SystemLog => includeLogs,
@@ -206,7 +217,7 @@ public static class MacCleanup
         try
         {
             var prunedRoots = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-            var targets = BuildTargets(deep, includeTrash, prunedRoots, Includes, ReportError);
+            var targets = BuildTargets(deep, includeTrash, prunedRoots, Includes, ReportException);
 
             foreach (var target in targets)
             {
@@ -239,7 +250,7 @@ public static class MacCleanup
                                 progress, ct, target.Label, ex =>
                                 {
                                     errors++;
-                                    ReportError(target.Label, ex.Message);
+                                    ReportException(target.Label, ex);
                                 });
                             break;
                     }
@@ -247,7 +258,7 @@ public static class MacCleanup
                 catch (OperationCanceledException) { throw; }
                 catch (Exception ex)
                 {
-                    ReportError(target.Label, ex.Message);
+                    ReportException(target.Label, ex);
                     continue;
                 }
 
@@ -271,7 +282,7 @@ public static class MacCleanup
         }
         catch (Exception ex)
         {
-            ReportError("MacCleanup", ex.Message);
+            ReportException("MacCleanup", ex);
         }
 
         OmegaLog.Write($"[MacCleanup] CleanAsync fin: {items.Count} destinos, {SvcUtil.Bytes(totalBytes)} liberados, incomplete={incomplete}");
@@ -330,7 +341,7 @@ public static class MacCleanup
     // ------------------------------------------------------------- destinos
 
     private static List<CleanTarget> BuildTargets(bool deep, bool includeTrash, HashSet<string> prunedRoots,
-        Func<CleanMode, bool>? includes = null, Action<string, string>? reportError = null)
+        Func<CleanMode, bool>? includes = null, Action<string, Exception>? reportError = null)
     {
         var targets = new List<CleanTarget>();
         var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
@@ -354,7 +365,7 @@ public static class MacCleanup
                 if (full.Length < 4 || !seen.Add(full)) return; // nunca raices del sistema
                 targets.Add(new CleanTarget(label, full, mode, deepOnly));
             }
-            catch (Exception ex) { reportError?.Invoke(label, ex.Message); }
+            catch (Exception ex) { reportError?.Invoke(label, ex); }
         }
 
         // Navegadores primero: sus arboles completos quedan EXCLUIDOS del
@@ -417,9 +428,9 @@ public static class MacCleanup
     /// ahi viven marcadores, historial, sesiones y contrasenas.
     /// </summary>
     private static void AddBrowserCaches(Action<string, string, CleanMode, bool> add, string home, HashSet<string> prunedRoots,
-        Func<string, bool> isDirectory, Action<string, string>? reportError)
+        Func<string, bool> isDirectory, Action<string, Exception>? reportError)
     {
-        void AddCache(string path, string label)
+        void AddCache(string path, string label, string browser)
         {
             try
             {
@@ -427,7 +438,7 @@ public static class MacCleanup
                 add(path, label, CleanMode.UserCache, false);
                 PruneRoot(prunedRoots, path);
             }
-            catch (Exception ex) { reportError?.Invoke(label, ex.Message); }
+            catch (Exception ex) { reportError?.Invoke(browser, ex); }
         }
 
         void AddChromium(string userData, string name)
@@ -448,11 +459,11 @@ public static class MacCleanup
                             $"Cache de {name} ({profile}/{cache})",
                             $"{name} cache ({profile}/{cache})",
                             $"Cache do {name} ({profile}/{cache})");
-                        AddCache(path, label);
+                        AddCache(path, label, name);
                     }
                 }
             }
-            catch (Exception ex) { reportError?.Invoke(name, ex.Message); }
+            catch (Exception ex) { reportError?.Invoke(name, ex); }
         }
 
         // Chrome real en macOS: ~/Library/Caches/Google/Chrome. Se acepta tambien
@@ -479,16 +490,16 @@ public static class MacCleanup
                             $"Cache de Firefox ({profile}/{cache})",
                             $"Firefox cache ({profile}/{cache})",
                             $"Cache do Firefox ({profile}/{cache})");
-                        AddCache(path, label);
+                        AddCache(path, label, "Firefox");
                     }
                 }
             }
         }
-        catch (Exception ex) { reportError?.Invoke("Firefox", ex.Message); }
+        catch (Exception ex) { reportError?.Invoke("Firefox", ex); }
 
         // Safari: SOLO fsCachedData (la carpeta contenedora se queda intacta).
         AddCache(Path.Combine(home, "Library", "Caches", "com.apple.Safari", "fsCachedData"),
-            SvcUtil.L3("Cache de Safari (fsCachedData)", "Safari cache (fsCachedData)", "Cache do Safari (fsCachedData)"));
+            SvcUtil.L3("Cache de Safari (fsCachedData)", "Safari cache (fsCachedData)", "Cache do Safari (fsCachedData)"), "Safari");
     }
 
     private static bool IsUnderAnyRoot(string path, HashSet<string> roots)
