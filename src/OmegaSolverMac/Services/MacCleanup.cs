@@ -419,6 +419,17 @@ public static class MacCleanup
     private static void AddBrowserCaches(Action<string, string, CleanMode, bool> add, string home, HashSet<string> prunedRoots,
         Func<string, bool> isDirectory, Action<string, string>? reportError)
     {
+        void AddCache(string path, string label)
+        {
+            try
+            {
+                if (!isDirectory(path)) return;
+                add(path, label, CleanMode.UserCache, false);
+                PruneRoot(prunedRoots, path);
+            }
+            catch (Exception ex) { reportError?.Invoke(label, ex.Message); }
+        }
+
         void AddChromium(string userData, string name)
         {
             try
@@ -433,13 +444,11 @@ public static class MacCleanup
                     foreach (string cache in caches)
                     {
                         string path = Path.Combine(profilePath, cache);
-                        if (!isDirectory(path)) continue;
                         string label = SvcUtil.L3(
                             $"Cache de {name} ({profile}/{cache})",
                             $"{name} cache ({profile}/{cache})",
                             $"Cache do {name} ({profile}/{cache})");
-                        add(path, label, CleanMode.UserCache, false);
-                        PruneRoot(prunedRoots, path);
+                        AddCache(path, label);
                     }
                 }
             }
@@ -466,13 +475,11 @@ public static class MacCleanup
                     foreach (string cache in caches)
                     {
                         string path = Path.Combine(profilePath, cache);
-                        if (!isDirectory(path)) continue;
                         string label = SvcUtil.L3(
                             $"Cache de Firefox ({profile}/{cache})",
                             $"Firefox cache ({profile}/{cache})",
                             $"Cache do Firefox ({profile}/{cache})");
-                        add(path, label, CleanMode.UserCache, false);
-                        PruneRoot(prunedRoots, path);
+                        AddCache(path, label);
                     }
                 }
             }
@@ -480,17 +487,8 @@ public static class MacCleanup
         catch (Exception ex) { reportError?.Invoke("Firefox", ex.Message); }
 
         // Safari: SOLO fsCachedData (la carpeta contenedora se queda intacta).
-        try
-        {
-            string safari = Path.Combine(home, "Library", "Caches", "com.apple.Safari", "fsCachedData");
-            if (isDirectory(safari))
-            {
-                string label = SvcUtil.L3("Cache de Safari (fsCachedData)", "Safari cache (fsCachedData)", "Cache do Safari (fsCachedData)");
-                add(safari, label, CleanMode.UserCache, false);
-                PruneRoot(prunedRoots, safari);
-            }
-        }
-        catch (Exception ex) { reportError?.Invoke("Safari", ex.Message); }
+        AddCache(Path.Combine(home, "Library", "Caches", "com.apple.Safari", "fsCachedData"),
+            SvcUtil.L3("Cache de Safari (fsCachedData)", "Safari cache (fsCachedData)", "Cache do Safari (fsCachedData)"));
     }
 
     private static bool IsUnderAnyRoot(string path, HashSet<string> roots)
