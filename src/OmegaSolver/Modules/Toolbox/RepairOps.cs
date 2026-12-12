@@ -236,9 +236,9 @@ public static class RepairOps
             var info = DriveService.Selected();
 
             await TaskRunner.RunProcessAsync(Owner, Loc.Get("Task_FullRepair_Title"), Steps("Task_FullRepair_Step", 6),
-                (_, _) =>
+                (_, ct) =>
                 {
-                    CleanupOps.BasicTempCleanup();
+                    CleanupOps.BasicTempCleanup(ct);
                     SystemTools.Hidden("ipconfig.exe", "/flushdns");
                     var processes = new List<Process?>();
                     if (info is not null)

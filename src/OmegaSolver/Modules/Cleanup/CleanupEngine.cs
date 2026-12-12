@@ -63,17 +63,13 @@ public static partial class CleanupEngine
                 await Task.Run(() => CleanTarget(target, report, progress, protectedCustomPath, cancellationToken), cancellationToken)
                     .ConfigureAwait(false);
             }
-            catch (OperationCanceledException)
-            {
-                report.Cancelled = true;
-                break;
-            }
-            catch (Exception ex)
+            catch (Exception ex) when (ex is not OperationCanceledException)
             {
                 RecordFailure("CleanTarget", ex, report);
             }
         }
 
+        cancellationToken.ThrowIfCancellationRequested();
         return report;
     }
 
@@ -176,6 +172,7 @@ public static partial class CleanupEngine
             }
         }
 
+        cancellationToken.ThrowIfCancellationRequested();
         progress?.Report($"{target.Label}: {report.FilesDeleted} archivos, {Humanize.Bytes(report.BytesFreed)}.");
     }
 

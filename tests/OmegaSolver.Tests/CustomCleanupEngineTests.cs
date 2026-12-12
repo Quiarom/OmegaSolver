@@ -1,4 +1,5 @@
 using OmegaSolver.Core;
+using OmegaSolver.Features;
 using OmegaSolver.Modules.Cleanup;
 using Xunit;
 
@@ -6,6 +7,33 @@ namespace OmegaSolver.Tests;
 
 public class CustomCleanupEngineTests
 {
+    [Theory]
+    [InlineData(true, "incompleta")]
+    [InlineData(false, "completada")]
+    public void AutoCleanSummaryReflectsErrors(bool hadErrors, string status)
+    {
+        Assert.Equal($"[AUTOCLEAN] Autolimpieza {status}: 2 ruta(s), 1 MB liberados",
+            AutoClean.FormatSummary(2, 1, hadErrors));
+    }
+
+    [Theory]
+    [InlineData(300, 50)]
+    [InlineData(250, 0)]
+    public async Task CleanupPropagatesCancellationFromProgress(int fileCount, int remaining)
+    {
+        using var fixture = new TestDirectory();
+        using var cts = new CancellationTokenSource();
+        for (int i = 0; i < fileCount; i++)
+            File.WriteAllText(Path.Combine(fixture.Path, $"file-{i}.txt"), "fixture");
+
+        var progress = new InlineProgress(cts.Cancel);
+        var cancelled = await Assert.ThrowsAnyAsync<OperationCanceledException>(() =>
+            CleanupEngine.RunAsync([new(fixture.Path, "fixture", false)], progress, cts.Token));
+
+        Assert.Equal(cts.Token, cancelled.CancellationToken);
+        Assert.Equal(remaining, Directory.GetFiles(fixture.Path).Length);
+    }
+
     [Theory]
     [InlineData(true)]
     [InlineData(false)]
