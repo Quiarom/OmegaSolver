@@ -49,11 +49,13 @@ public static class MacCleanup
     {
         OmegaLog.Write("[MacCleanup] FlushDnsAsync inicio");
         var flush = await RunDnsStepAsync("dscacheutil",
-            () => MacShell.RunAsync("/usr/bin/dscacheutil -flushcache", progress, ct, 30_000), ct).ConfigureAwait(false);
+            () => MacShell.RunAsync("/usr/bin/dscacheutil -flushcache", progress, ct, 30_000, logStandardError: false), ct).ConfigureAwait(false);
         var kick = await RunDnsStepAsync("mDNSResponder", async () =>
         {
-            var elevated = await MacShell.RunElevatedAsync(DnsSignalCommand, progress, ct, 60_000).ConfigureAwait(false);
-            return ReadDnsSignalResult(elevated);
+            var elevated = await MacShell.RunElevatedAsync(DnsSignalCommand, progress, ct, 60_000, logStandardError: false).ConfigureAwait(false);
+            var signal = ReadDnsSignalResult(elevated);
+            if (!string.IsNullOrWhiteSpace(signal.Output)) progress?.Report(signal.Output.Trim());
+            return signal;
         }, ct).ConfigureAwait(false);
         return SummarizeDns(flush, kick);
     }
@@ -93,8 +95,8 @@ public static class MacCleanup
 
     private static string DescribeDnsStep(string name, ShellResult result)
     {
-        string status = result.Success ? MacLoc.L("Run_Ok") : string.Format(MacLoc.L("Run_Fail"), result.ExitCode);
-        return $"{name}: {status}" + (string.IsNullOrWhiteSpace(result.Output) ? "" : $" — {result.Output.Trim()}");
+        string status = result.Success ? $"{MacLoc.L("Run_Ok")} ({result.ExitCode})" : string.Format(MacLoc.L("Run_Fail"), result.ExitCode);
+        return $"{name}: {status}";
     }
 
     private static OpResult SummarizeDns(ShellResult flush, ShellResult kick)
