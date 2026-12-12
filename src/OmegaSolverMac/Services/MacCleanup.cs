@@ -1,5 +1,4 @@
 using System.Globalization;
-using System.Text;
 using OmegaSolver.Core;
 
 namespace OmegaSolver.Services;
@@ -10,11 +9,13 @@ namespace OmegaSolver.Services;
 /// y borrar fuera de la carpeta objetivo), try/catch por archivo, bytes contados
 /// ANTES de borrar y las carpetas de navegador NUNCA enteras (solo Cache/*).
 /// Los destinos que piden elevacion (/Library/Caches, /private/var/log) se borran
-/// con un script zsh minimo ejecutado UNA sola vez via osascript admin, y
-/// /Library/Caches respeta los procesos activos con lsof +D (los ocupados saltan).
+/// con un comando fijo via osascript admin, sin script ni lista en disco.
 /// </summary>
 public static class MacCleanup
 {
+    private const string SystemCacheRoot = "/Library/Caches";
+    private const string SystemLogRoot = "/private/var/log";
+
     private enum CleanMode { UserCache, SystemCache, UserLog, SystemLog, Trash }
 
     private sealed record CleanTarget(string Label, string Path, CleanMode Mode, bool DeepOnly);
@@ -139,12 +140,13 @@ public static class MacCleanup
     }
 
     /// <summary>Limpieza real con reporte: caches de usuario/sistema, logs, papelera, navegadores, Xcode.</summary>
-    public static async Task<(List<CleanItem> Items, long TotalBytes)> CleanAsync(bool deep, bool includeTrash,
+    public static async Task<(List<CleanItem> Items, long TotalBytes, bool Incomplete)> CleanAsync(bool deep, bool includeTrash,
         IProgress<string>? progress = null, CancellationToken ct = default, bool includeCaches = true, bool includeLogs = true)
     {
         OmegaLog.Write($"[MacCleanup] CleanAsync inicio (deep={deep}, trash={includeTrash})");
         var items = new List<CleanItem>();
         long totalBytes = 0;
+        bool incomplete = false;
         try
         {
             var prunedRoots = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
@@ -173,11 +175,14 @@ public static class MacCleanup
                     switch (target.Mode)
                     {
                         case CleanMode.SystemCache:
-                            (files, bytes, skipped) = await CleanSystemCacheAsync(target.Path, target.Label, progress, ct).ConfigureAwait(false);
-                            break;
-
                         case CleanMode.SystemLog:
-                            (files, bytes, skipped) = await CleanSystemLogAsync(target.Path, target.Label, progress, ct).ConfigureAwait(false);
+                            var elevated = await ElevatedDeleteAsync(target.Mode, target.Label, progress, ct).ConfigureAwait(false);
+                            if (elevated is null)
+                            {
+                                incomplete = true;
+                                continue;
+                            }
+                            (files, bytes, skipped) = elevated.Value;
                             break;
 
                         default: // Destinos de usuario: borrado en proceso (sin elevacion)
@@ -189,6 +194,11 @@ public static class MacCleanup
                 catch (Exception ex)
                 {
                     OmegaLog.Exception($"MacCleanup.CleanAsync({target.Label})", ex);
+                    if (target.Mode is CleanMode.SystemCache or CleanMode.SystemLog)
+                    {
+                        incomplete = true;
+                        continue;
+                    }
                     files = 0; bytes = 0; skipped = 0;
                 }
 
@@ -205,17 +215,17 @@ public static class MacCleanup
             }
 
             OmegaLog.Write($"[MacCleanup] CleanAsync fin: {items.Count} destinos, {SvcUtil.Bytes(totalBytes)} liberados");
-            return (items, totalBytes);
+            return (items, totalBytes, incomplete);
         }
         catch (OperationCanceledException)
         {
             OmegaLog.Write("[MacCleanup] CleanAsync cancelado");
-            return (items, totalBytes);
+            return (items, totalBytes, true);
         }
         catch (Exception ex)
         {
             OmegaLog.Exception("MacCleanup.CleanAsync", ex);
-            return (items, totalBytes);
+            return (items, totalBytes, true);
         }
     }
 
@@ -299,7 +309,7 @@ public static class MacCleanup
             SvcUtil.L3("Cachés de usuario", "User caches", "Caches do usuário"),
             CleanMode.UserCache, deepOnly: false);
 
-        Add("/Library/Caches",
+        Add(SystemCacheRoot,
             SvcUtil.L3("Cachés del sistema (requiere permiso)", "System caches (needs permission)", "Caches do sistema (requer permissão)"),
             CleanMode.SystemCache, deepOnly: false);
 
@@ -307,7 +317,7 @@ public static class MacCleanup
             SvcUtil.L3("Logs de usuario", "User logs", "Logs do usuário"),
             CleanMode.UserLog, deepOnly: false);
 
-        Add("/private/var/log",
+        Add(SystemLogRoot,
             SvcUtil.L3("Logs del sistema (antiguos, requiere permiso)", "System logs (old, needs permission)", "Logs do sistema (antigos, requer permissão)"),
             CleanMode.SystemLog, deepOnly: false);
 
@@ -585,55 +595,6 @@ public static class MacCleanup
 
     // --------------------------------------- elevacion: /Library/Caches y logs
 
-    private static async Task<(int Files, long Bytes, int Skipped)> CleanSystemCacheAsync(
-        string root, string label, IProgress<string>? progress, CancellationToken ct)
-    {
-        // Procesos activos sobre /Library/Caches: esos archivos se SALTAN.
-        var busy = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-        try
-        {
-            var lsof = await MacShell.RunAsync($"lsof +D {MacShell.Quote(root)} -Fn 2>/dev/null | grep '^n/'", null, ct, 90_000).ConfigureAwait(false);
-            foreach (string line in lsof.Output.Split('\n'))
-            {
-                string p = line.Trim().TrimStart('n');
-                if (p.StartsWith('/') && p.Length > 1) busy.Add(p);
-            }
-            OmegaLog.Write($"[MacCleanup] lsof: {busy.Count} archivos en uso en {root}");
-        }
-        catch (Exception ex)
-        {
-            OmegaLog.Exception("MacCleanup.lsof", ex);
-        }
-
-        var candidates = new List<(string Path, long Size)>();
-        var stack = new Stack<string>();
-        stack.Push(root);
-        while (stack.Count > 0)
-        {
-            string current = stack.Pop();
-            IEnumerable<FileSystemInfo> entries;
-            try { entries = new DirectoryInfo(current).EnumerateFileSystemInfos(); }
-            catch { continue; }
-
-            foreach (var entry in entries)
-            {
-                if (busy.Contains(entry.FullName)) continue;
-                if (entry is DirectoryInfo dir)
-                {
-                    if (string.IsNullOrEmpty(dir.LinkTarget)) stack.Push(entry.FullName);
-                }
-                else
-                {
-                    long size = 0;
-                    try { size = ((FileInfo)entry).Length; } catch { }
-                    candidates.Add((entry.FullName, size));
-                }
-            }
-        }
-
-        return await ElevatedDeleteAsync(candidates, new[] { root }, label, progress, ct).ConfigureAwait(false);
-    }
-
     private static (int Files, long Bytes) MeasureSystemLog(string root)
     {
         int files = 0;
@@ -667,115 +628,140 @@ public static class MacCleanup
         (path.EndsWith(".log", StringComparison.OrdinalIgnoreCase) ||
          path.EndsWith(".gz", StringComparison.OrdinalIgnoreCase)) && lastWriteUtc < limit;
 
-    private static async Task<(int Files, long Bytes, int Skipped)> CleanSystemLogAsync(
-        string root, string label, IProgress<string>? progress, CancellationToken ct)
+    private static string BuildElevatedCleanupCommand(CleanMode mode)
     {
-        var limit = DateTime.UtcNow.AddDays(-7);
-        var candidates = new List<(string Path, long Size)>();
-        var stack = new Stack<string>();
-        stack.Push(root);
-        while (stack.Count > 0)
+        var (root, action) = mode switch
         {
-            string current = stack.Pop();
-            IEnumerable<FileSystemInfo> entries;
-            try { entries = new DirectoryInfo(current).EnumerateFileSystemInfos(); }
-            catch { continue; }
-
-            foreach (var entry in entries)
-            {
-                if (entry is DirectoryInfo dir)
-                {
-                    if (string.IsNullOrEmpty(dir.LinkTarget)) stack.Push(entry.FullName);
-                }
-                else if (IsOldLogFile(entry.FullName, entry.LastWriteTimeUtc, limit))
-                {
-                    long size = 0;
-                    try { size = ((FileInfo)entry).Length; } catch { }
-                    candidates.Add((entry.FullName, size));
-                }
-            }
-        }
-
-        return await ElevatedDeleteAsync(candidates, Array.Empty<string>(), label, progress, ct).ConfigureAwait(false);
+            CleanMode.SystemCache => (SystemCacheRoot, "cache"),
+            CleanMode.SystemLog => (SystemLogRoot, "log"),
+            _ => throw new ArgumentOutOfRangeException(nameof(mode))
+        };
+        return $"/usr/bin/env -i LC_ALL=C PATH=/usr/bin:/bin:/usr/sbin:/sbin /bin/zsh -f -c {MacShell.Quote(ElevatedCleanupScript)} omega-cleanup {MacShell.Quote(root)} {MacShell.Quote(action)}";
     }
 
-    /// <summary>
-    /// Borrado real con elevacion: UN solo osascript ejecuta un script zsh que
-    /// borra archivo por archivo (rm -f) y reporta los bytes liberados por
-    /// stdout (lineas OMEGAF &lt;size&gt;). Los bytes devueltos son los que de
-    /// verdad se liberaron, no los estimados.
-    /// </summary>
-    private static async Task<(int Files, long Bytes, int Skipped)> ElevatedDeleteAsync(
-        List<(string Path, long Size)> candidates, string[] dirsToPrune, string label,
-        IProgress<string>? progress, CancellationToken ct)
-    {
-        if (candidates.Count == 0) return (0, 0, 0);
+    private const string ElevatedCleanupScript = """
+        zmodload zsh/stat || exit 1
+        setopt extendedglob
+        root=$1
+        action=$2
+        integer files=0 bytes=0 skipped=0
+        typeset -A busy rootInfo
+        now=$(/bin/date +%s) || exit 1
 
-        string work = MacPaths.StateDir;
-        string tag = Guid.NewGuid().ToString("N")[..12];
-        string listFile = Path.Combine(work, $"omega_clean_{tag}.list");
-        string scriptFile = Path.Combine(work, $"omega_clean_{tag}.sh");
+        trusted() {
+          local listing
+          (( $2 == 0 )) || return 1
+          if (( $3 & 8#022 )); then
+            # The sticky cache root protects its root-owned children from replacement.
+            [[ $action == cache && $1 == "$root" && $1 == /Library/Caches ]] &&
+              (( $3 & 8#1000 )) || return 1
+          fi
+          # -e prints extended ACLs even when @ takes precedence over + in the mode column.
+          listing=$(/bin/ls -Pldeq -- "$1") || return 1
+          [[ $listing != *$'\n'* && ( ${listing[11]} == ' ' || ${listing[11]} == @ ) ]]
+        }
 
-        const string script = """
-            #!/bin/zsh
-            emulate -L zsh
-            while IFS= read -r p; do
-              [ -n "$p" ] || continue
-              sz=$(stat -f %z -- "$p" 2>/dev/null || echo 0)
-              if rm -f -- "$p" 2>/dev/null; then
-                echo "OMEGAF ${sz:-0}"
-              else
-                echo "OMEGAX $p"
+        # Check each ancestor before resolving the next component.
+        directory=/
+        for component in / ${(s:/:)root}; do
+          if [[ $component != / ]]; then
+            directory="${directory%/}/$component"
+          fi
+          zstat -L -H rootInfo -- "$directory" &&
+            (( (rootInfo[mode] & 8#170000) == 8#040000 )) &&
+            trusted "$directory" "$rootInfo[uid]" "$rootInfo[mode]" || exit 1
+        done
+        device=$rootInfo[device]
+
+        if [[ $action == cache ]]; then
+          openFiles=$(/usr/sbin/lsof -nP -F0tDi 2>/dev/null) || exit 1
+          currentType= currentDevice= currentInode=
+          # lsof uses NUL between fields and LF between records. Flush the last record too.
+          for field in "${(@0)openFiles}" $'\n'; do
+            if [[ $field == $'\n'* ]]; then
+              if [[ $currentType == REG ]]; then
+                [[ $currentDevice == 0x[[:xdigit:]]## && $currentInode == [0-9]## ]] || exit 1
+                busy[$((currentDevice & 0xffffffff)):$currentInode]=1
               fi
-            done
-            for d in "$@"; do
-              find -- "$d" -depth -mindepth 1 -type d -empty -delete 2>/dev/null
-            done
-            echo "OMEGADONE"
-            """;
+              currentType= currentDevice= currentInode=
+              field=${field#$'\n'}
+            fi
+            case $field in
+              t*) currentType=${field#t} ;;
+              D*) currentDevice=${field#D} ;;
+              i*) currentInode=${field#i} ;;
+            esac
+          done
+        fi
 
-        try
+        clean() {
+          local entry lower
+          local -A info
+          for entry in "$1"/*(DN); do
+            lower=${(L)entry}
+            case $lower in
+              */omegasolver*|*/omega-*|*/.net|*/.net/*) continue ;;
+            esac
+            if ! zstat -L -H info -- "$entry" || [[ $info[device] != $device ]]; then
+              (( skipped++ ))
+              continue
+            fi
+            case $(( info[mode] & 8#170000 )) in
+              $(( 8#040000 )))
+                if trusted "$entry" "$info[uid]" "$info[mode]"; then
+                  clean "$entry"
+                  if [[ $action == cache ]]; then
+                    /bin/rmdir -- "$entry" 2>/dev/null
+                  fi
+                else
+                  (( skipped++ ))
+                fi
+                ;;
+              $(( 8#100000 )))
+                if [[ $action == log ]]; then
+                  [[ $lower == *.log || $lower == *.gz ]] || continue
+                  (( info[mtime] < now - 7 * 86400 )) || continue
+                elif [[ -n ${busy[$((info[device] & 0xffffffff)):$info[inode]]} ]]; then
+                  continue
+                fi
+                if trusted "$entry" "$info[uid]" "$info[mode]" && /bin/rm -- "$entry" 2>/dev/null; then
+                  (( files++, bytes += info[size] ))
+                else
+                  (( skipped++ ))
+                fi
+                ;;
+              *) (( skipped++ )) ;;
+            esac
+          done
+        }
+
+        clean "$root"
+        printf 'OMEGA %d %d %d\n' "$files" "$bytes" "$skipped"
+        """;
+
+    private static async Task<(int Files, long Bytes, int Skipped)?> ElevatedDeleteAsync(
+        CleanMode mode, string label, IProgress<string>? progress, CancellationToken ct)
+    {
+        ct.ThrowIfCancellationRequested();
+        progress?.Report(label + ": " + SvcUtil.L3("solicitando permisos de administrador...", "requesting administrator permission...", "solicitando permissão de administrador..."));
+        string root = mode == CleanMode.SystemCache ? SystemCacheRoot : SystemLogRoot;
+        progress?.Report(label + " (" + root + "): " + SvcUtil.L3(
+            "La limpieza puede borrar archivos que no aparecen en la vista previa.",
+            "Cleanup may delete files not shown in the preview.",
+            "A limpeza pode apagar arquivos que não aparecem na prévia."));
+        var r = await MacShell.RunElevatedAsync(BuildElevatedCleanupCommand(mode), null, ct).ConfigureAwait(false);
+        var fields = r.Output.Trim().Split(' ');
+        if (r.Success && fields is ["OMEGA", var fileCount, var byteCount, var skippedCount] &&
+            int.TryParse(fileCount, NumberStyles.None, CultureInfo.InvariantCulture, out int files) &&
+            long.TryParse(byteCount, NumberStyles.None, CultureInfo.InvariantCulture, out long bytes) &&
+            int.TryParse(skippedCount, NumberStyles.None, CultureInfo.InvariantCulture, out int skipped))
         {
-            await File.WriteAllTextAsync(listFile, string.Join('\n', candidates.Select(c => c.Path)) + "\n", new UTF8Encoding(false), ct).ConfigureAwait(false);
-            await File.WriteAllTextAsync(scriptFile, script, new UTF8Encoding(false), ct).ConfigureAwait(false);
-
-            string dirsArgs = dirsToPrune.Length == 0 ? "" : " " + string.Join(' ', dirsToPrune.Select(MacShell.Quote));
-            string command = $"{MacShell.Zsh} {MacShell.Quote(scriptFile)}{dirsArgs} < {MacShell.Quote(listFile)}";
-            progress?.Report(label + ": " + SvcUtil.L3("solicitando permisos de administrador...", "requesting administrator permission...", "solicitando permissão de administrador..."));
-
-            var r = await MacShell.RunElevatedAsync(command, null, ct, 600_000).ConfigureAwait(false);
-
-            int files = 0, skipped = 0;
-            long bytes = 0;
-            foreach (string line in r.Output.Split('\n'))
-            {
-                string t = line.Trim();
-                if (t.StartsWith("OMEGAF ", StringComparison.Ordinal) &&
-                    long.TryParse(t["OMEGAF ".Length..].Trim(), NumberStyles.Integer, CultureInfo.InvariantCulture, out long sz))
-                {
-                    files++;
-                    bytes += Math.Max(0, sz);
-                }
-                else if (t.StartsWith("OMEGAX", StringComparison.Ordinal))
-                {
-                    skipped++;
-                }
-            }
-
-            if (!r.Success && files == 0)
-            {
-                OmegaLog.Write($"[MacCleanup] Elevacion sin resultado ({r.ExitCode}): {r.Output.Trim()}");
-                return (0, 0, candidates.Count);
-            }
-
             OmegaLog.Write($"[MacCleanup] {label}: {files} archivos borrados con elevacion, {SvcUtil.Bytes(bytes)} (saltados {skipped})");
             return (files, bytes, skipped);
         }
-        finally
-        {
-            try { if (File.Exists(listFile)) File.Delete(listFile); } catch { }
-            try { if (File.Exists(scriptFile)) File.Delete(scriptFile); } catch { }
-        }
+
+        OmegaLog.Write($"[MacCleanup] Elevacion sin resultado ({r.ExitCode}): {r.Output.Trim()}");
+        return null;
     }
 }
 

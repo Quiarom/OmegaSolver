@@ -123,10 +123,10 @@ public static class MacShell
         CancellationToken cancellationToken = default,
         int timeoutMs = 600_000)
     {
-        var script = $"do shell script {AppleScriptQuote(command)} with administrator privileges";
-        var args = $"-e {AppleScriptQuote(script)}";
-        var startInfo = new ProcessStartInfo("/usr/bin/osascript", args)
+        var script = $"do shell script {AppleScriptQuote(command)} with administrator privileges without altering line endings";
+        var startInfo = new ProcessStartInfo("/usr/bin/osascript")
         {
+            ArgumentList = { "-e", script },
             UseShellExecute = false,
             CreateNoWindow = true,
             RedirectStandardOutput = true,
@@ -139,6 +139,7 @@ public static class MacShell
         using var process = new Process { StartInfo = startInfo };
         process.OutputDataReceived += (_, e) => { if (e.Data is not null) lock (buffer) buffer.AppendLine(e.Data); };
         process.ErrorDataReceived += (_, e) => { if (e.Data is not null) { lock (buffer) buffer.AppendLine(e.Data); OmegaLog.Write("[sudo] " + e.Data); } };
+        cancellationToken.ThrowIfCancellationRequested();
         progress?.Report("osascript: solicitando permisos de administrador...");
 
         if (!process.Start())
@@ -146,19 +147,27 @@ public static class MacShell
 
         process.BeginOutputReadLine();
         process.BeginErrorReadLine();
-        var finished = await Task.Run(() => process.WaitForExit(timeoutMs), cancellationToken).ConfigureAwait(false);
-        if (!finished)
+        using var deadline = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        deadline.CancelAfter(timeoutMs);
+        try
+        {
+            await process.WaitForExitAsync(deadline.Token).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException) when (deadline.IsCancellationRequested)
         {
             try { if (!process.HasExited) process.Kill(entireProcessTree: true); } catch { }
+            cancellationToken.ThrowIfCancellationRequested();
+            return new ShellResult(-1, "osascript timed out", stopwatch.Elapsed);
         }
         stopwatch.Stop();
         string output; lock (buffer) output = buffer.ToString();
-        int code = finished ? process.ExitCode : -1;
+        int code = process.ExitCode;
         if (code != 0 && output.Contains("User canceled", StringComparison.OrdinalIgnoreCase))
             output = "El usuario cancelo la elevacion.";
         return new ShellResult(code, output, stopwatch.Elapsed);
     }
 
     private static string AppleScriptQuote(string text) =>
-        "\"" + text.Replace("\\", "\\\\").Replace("\"", "\\\"") + "\"";
+        "\"" + text.Replace("\\", "\\\\").Replace("\"", "\\\"")
+            .Replace("\r", "\\r").Replace("\n", "\\n") + "\"";
 }
