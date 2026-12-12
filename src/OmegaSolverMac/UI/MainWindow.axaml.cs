@@ -29,6 +29,7 @@ public partial class MainWindow : Window
 
         ThemeManager.ThemeChanged += OnThemeChanged;
         BuildChrome();
+        BuildModeUI();
         SetMode(false);
         ApplyLanguage();
 
