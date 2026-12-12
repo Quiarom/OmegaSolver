@@ -131,7 +131,6 @@ public static class AutoClean
 
             DateTime started = DateTime.Now;
             var items = new List<CleanItem>();
-            var errors = new List<string>();
 
             foreach (var target in targets)
             {
@@ -146,17 +145,15 @@ public static class AutoClean
 
                 CleanupReport report = await CleanupEngine.RunAsync(
                     new[] { target with { Path = full, Label = full } }, null, CancellationToken.None);
-                errors.AddRange(report.Errors);
+                if (report.Errors.Count > 0)
+                {
+                    const string prefix = "[AUTOCLEAN] ";
+                    await Task.Run(() => Log.Write(prefix + string.Join(Environment.NewLine + prefix, report.Errors)));
+                }
 
                 long freedBytes = Math.Max(0, before - SystemTools.FolderSize(full));
                 double mb = Math.Round(freedBytes / 1048576d, 2);
                 items.Add(new CleanItem(full, report.FilesDeleted > 0 ? report.FilesDeleted : 0, mb));
-            }
-
-            if (errors.Count > 0)
-            {
-                const string prefix = "[AUTOCLEAN] ";
-                await Task.Run(() => Log.Write(prefix + string.Join(Environment.NewLine + prefix, errors)));
             }
 
             double totalMb = Math.Round(items.Sum(i => i.MB), 2);

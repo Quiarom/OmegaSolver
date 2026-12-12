@@ -128,7 +128,7 @@ public static partial class CleanupEngine
         using var directoryLease = target.IsCustom ? CleanupTargets.LockCustomDirectory(target.Path) : null;
         if (target.IsCustom && directoryLease is null)
         {
-            report.Errors.Add($"{target.Label}: no se pudo confirmar y proteger la ruta personalizada.");
+            report.Errors.Add("Limpieza incompleta: no se pudo confirmar y proteger la ruta personalizada.");
             return;
         }
 
