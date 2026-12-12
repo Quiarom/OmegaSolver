@@ -5,7 +5,7 @@ namespace OmegaSolver.Services;
 
 /// <summary>
 /// Comparticion de archivos: port de la seccion de red de la V5. Comparticiones
-/// SMB montadas (mount | grep smbfs + df -H), transferencia con
+/// SMB montadas (mount + df), transferencia con
 /// `rsync -avz --progress` (NUNCA --delete) y servidor FTP ligero embebido
 /// (FtpLiteServer) para moviles, anunciando la IP local de en0/en1.
 /// </summary>
@@ -57,7 +57,7 @@ public static class MacShare
         }
     }
 
-    /// <summary>Volumenes SMB montados (smbutil/df -H | grep smbfs) para elegir destino.</summary>
+    /// <summary>Volumenes SMB y otros puntos de montaje bajo /Volumes/ para elegir destino.</summary>
     public static Task<List<string>> MountedSharesAsync()
     {
         return Task.Run(() =>
@@ -76,8 +76,8 @@ public static class MacShare
                 }
 
                 // Complemento: todo lo montado bajo /Volumes/ (incluye NFS y discos externos).
-                var df = MacShell.RunSync("df -H | grep '/Volumes/'", 10_000);
-                foreach (Match m in Regex.Matches(df.Output, @"\d+%[ \t]+(?<mp>/Volumes/[^\r\n]+)\r?$", RegexOptions.Multiline))
+                var df = MacShell.RunSync("LC_ALL=C df -k -P -I", 10_000);
+                foreach (Match m in Regex.Matches(df.Output, @"[ \t]\d+%[ \t]+(?<mp>/Volumes/[^\r\n]+)\r?$", RegexOptions.Multiline))
                 {
                     string point = m.Groups["mp"].Value;
                     if (mounts.Contains(point, StringComparer.Ordinal)) continue;
