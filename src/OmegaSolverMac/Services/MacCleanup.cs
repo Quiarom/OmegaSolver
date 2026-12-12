@@ -640,7 +640,7 @@ public static class MacCleanup
           (( $2 == 0 && !($3 & 8#022) )) || return 1
           # -e prints extended ACLs even when @ takes precedence over + in the mode column.
           listing=$(/bin/ls -Pldeq -- "$1") || return 1
-          [[ $listing != *$'\n'* && ${listing[11]} == ' ' ]]
+          [[ $listing != *$'\n'* && ( ${listing[11]} == ' ' || ${listing[11]} == @ ) ]]
         }
 
         # Check each ancestor before resolving the next component.
