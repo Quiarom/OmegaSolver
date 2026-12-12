@@ -307,6 +307,11 @@ public static class MacCleanup
                                 plan.Entries.GetValueOrDefault(target.Path), ex => ReportException(target.Label, ex));
                             (files, bytes, errors) = (result.Files, result.Bytes, result.Errors);
                             outsidePreview += result.OutsidePreview;
+                            if (result.UnsafeRoot)
+                            {
+                                ReportError(target.Label, MacLoc.L("Cleanup_UnsafeRoot"));
+                                errors++;
+                            }
                             if (target.Mode == CleanMode.Trash && (result.Excluded > 0 || errors > 0 || result.OutsidePreview > 0))
                             {
                                 trashDetail = MacLoc.L("Cleanup_TrashIncomplete");
@@ -562,12 +567,13 @@ public static class MacCleanup
     private static HashSet<string>? PruneSetFor(string targetPath, HashSet<string> prunedRoots) =>
         prunedRoots.Contains(targetPath) || IsUnderAnyRoot(targetPath, prunedRoots) ? null : prunedRoots;
 
-    private static (int Files, long Bytes, int Directories, int Excluded, int Errors, int OutsidePreview) ScanTree(
+    private static (int Files, long Bytes, int Directories, int Excluded, int Errors, int OutsidePreview, bool UnsafeRoot) ScanTree(
         string root, HashSet<string>? pruneRoots, bool delete, IProgress<string>? progress, CancellationToken ct,
         string label, bool allowMissingRoot, Dictionary<string, EntryStamp?>? entries, Action<Exception>? reportError = null)
     {
-        if (!Path.IsPathFullyQualified(root)) return (0, 0, 0, 0, 1, 0);
+        if (!Path.IsPathFullyQualified(root)) return (0, 0, 0, 0, 1, 0, false);
         int files = 0, directories = 0, excluded = 0, errors = 0, outsidePreview = 0;
+        bool unsafeRoot = false;
         long bytes = 0;
         void OnError(Exception ex)
         {
@@ -590,6 +596,7 @@ public static class MacCleanup
                 if (!IsRealDirectoryWithin(current, root))
                 {
                     excluded++;
+                    unsafeRoot |= current == root;
                     if (!delete) entries!.TryAdd(current, null);
                     else if (!MatchesPreview(current, null)) outsidePreview++;
                     continue;
@@ -681,7 +688,7 @@ public static class MacCleanup
             }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { OnError(ex); }
         }
-        return (files, bytes, directories, excluded, errors, outsidePreview);
+        return (files, bytes, directories, excluded, errors, outsidePreview, unsafeRoot);
     }
 
     private static bool IsRealDirectoryWithin(string path, string root)
