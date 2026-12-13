@@ -1,9 +1,9 @@
 =====================================================================
- OMEGASOLVER v5.1.0-BETA [PRIVATE MACOS BUILD] - LEEME PARA TESTERS
+ OMEGASOLVER v5.1.0-BETA PARA MACOS - LEEME PARA TESTERS
 =====================================================================
 
-Gracias por probar la beta privada de OmegaSolver para macOS.
-Esta compilacion NO tiene firma de Apple (es una beta privada), por eso
+Gracias por probar la beta de OmegaSolver para macOS.
+Esta compilacion NO tiene firma de Apple, por eso
 macOS la bloquea la primera vez. Se abre asi:
 
 PASO 1 - Quitar la cuarentena (elige TU arquitectura):
@@ -25,8 +25,9 @@ PASO 2 - Abrir:
 
 PASO 3 - Clave de acceso:
 
-  La beta pide una CLAVE al arrancar (te la dio el desarrollador).
-  Sin clave no entra. La beta EXPIRA sola 30 dias despues de compilada.
+  La compilacion publica no pide clave ni caduca. Solo las compilaciones
+  privadas con control de acceso piden la clave del desarrollador y
+  caducan 30 dias despues de la fecha UTC de compilacion.
 
 RECOMENDADO: comprimir el .app en .zip al recibirlo y descomprimirlo
 localmente (Discord y Drive suelen corromper los .app "sueltos").

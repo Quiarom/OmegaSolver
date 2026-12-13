@@ -19,9 +19,7 @@ public static class MacPolicy
             {
                 var r = MacShell.RunSync("profiles status -type enrollment", 15_000);
                 string output = r.Output.Trim();
-                bool managed = r.Success &&
-                    (output.Contains("Enrolled: Yes", StringComparison.OrdinalIgnoreCase) ||
-                     output.Contains("MDM", StringComparison.OrdinalIgnoreCase));
+                bool managed = r.Success && HasEnrollment(output);
                 OmegaLog.Write($"[MacPolicy] IsManagedAsync fin: managed={managed} ({output})");
                 return managed;
             }
@@ -43,9 +41,7 @@ public static class MacPolicy
             {
                 var r = MacShell.RunSync("profiles status -type enrollment", 15_000);
                 string raw = r.Success ? r.Output.Trim() : $"({r.Output.Trim()})";
-                bool managed = r.Success &&
-                    (raw.Contains("Enrolled: Yes", StringComparison.OrdinalIgnoreCase) ||
-                     raw.Contains("MDM", StringComparison.OrdinalIgnoreCase));
+                bool managed = r.Success && HasEnrollment(raw);
 
                 string interpretation = managed
                     ? MacLoc.L("Beta_Enterprise_Warn")
@@ -64,5 +60,26 @@ public static class MacPolicy
                 return MacLoc.L("Run_Fail").Replace("{0}", "?") + "\n" + ex.Message;
             }
         }, ct);
+    }
+
+    private static bool HasEnrollment(string output)
+    {
+        foreach (string line in output.Split('\n'))
+        {
+            int separator = line.IndexOf(':');
+            if (separator < 0) continue;
+
+            string field = line[..separator].Trim();
+            if (!field.Equals("MDM enrollment", StringComparison.OrdinalIgnoreCase) &&
+                !field.Equals("Enrolled via DEP", StringComparison.OrdinalIgnoreCase) &&
+                !field.Equals("Enrolled", StringComparison.OrdinalIgnoreCase))
+                continue;
+
+            string value = line[(separator + 1)..].Trim();
+            if (value.Equals("Yes", StringComparison.OrdinalIgnoreCase) ||
+                value.StartsWith("Yes (", StringComparison.OrdinalIgnoreCase))
+                return true;
+        }
+        return false;
     }
 }

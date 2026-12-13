@@ -17,7 +17,7 @@ Web oficial: <https://omegaalpha10.github.io/OmegaSolver/>
 | Fedora / RHEL / openSUSE | `omegasolver-5.1.1-1.x86_64.rpm` | `sudo dnf install ./omegasolver-5.1.1-1.x86_64.rpm` |
 | Cualquier distro | `OmegaSolverLinux-5.1.1.tar.gz` | Extraer y ejecutar `./OmegaSolverLinux` |
 | Windows | `OmegaSolver-5.1.1-win-x64` (ver [Windows](src/OmegaSolver/)) | Ejecutar `OmegaSolver.exe` (o compilar con .NET 10) |
-| macOS (Apple Silicon) | ver [MacOS-5.1.1](MacOS-5.1.1/) | `dotnet publish` con el script incluido |
+| macOS (Apple Silicon) | ver [macOS](src/OmegaSolverMac/) | `dotnet publish` con el script incluido |
 | Homebrew (macOS/Linux) | `Formula/omega-solver.rb` | Ver abajo |
 
 ## Instalación vía Homebrew (sin tap externo)
@@ -42,7 +42,6 @@ OmegaSolver/
 ├── tools/                # Herramientas de migración de Windows
 ├── Windows-5.1.1/        # Windows PE y paquetes de extensiones
 ├── Linux-5.1.1/          # Consola + GUI Avalonia (.NET 10)
-├── MacOS-5.1.1/          # Build beta Apple Silicon (scripts)
 ├── packaging/            # deb, rpm, AppImage, AUR (PKGBUILD), Flatpak, Homebrew
 ├── Formula/              # Fórmula Homebrew instalable por URL
 ├── .github/workflows/    # CI: compila y publica los 4 paquetes Linux

@@ -11,7 +11,9 @@ public partial class BetaGateWindow : Window
 {
     private readonly bool _expired;
 
-    public BetaGateWindow(bool expired = false)
+    public BetaGateWindow() : this(expired: false) { }
+
+    public BetaGateWindow(bool expired)
     {
         InitializeComponent();
         _expired = expired;

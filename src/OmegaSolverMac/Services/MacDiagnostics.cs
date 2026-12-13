@@ -117,12 +117,9 @@ public static class MacDiagnostics
             {
                 var info = MacShell.RunSync($"diskutil info {MacShell.Quote(id)}", 10_000);
                 if (!info.Success) continue;
-                if (!info.Output.Contains("Mounted: Yes", StringComparison.OrdinalIgnoreCase)) continue;
-
-                var mount = Regex.Match(info.Output, @"Mount Point:\s*(\S+)");
-                if (!mount.Success) continue;
-                string point = mount.Groups[1].Value;
-                if (point == "/" || !point.StartsWith("/Volumes/", StringComparison.Ordinal)) continue;
+                if (!FirstValue(info.Output, "Mounted").Equals("Yes", StringComparison.OrdinalIgnoreCase)) continue;
+                string point = FirstValue(info.Output, "Mount Point");
+                if (!point.StartsWith("/Volumes/", StringComparison.Ordinal)) continue;
                 return id;
             }
         }
@@ -160,10 +157,10 @@ public static class MacDiagnostics
                 string fsType = FirstValue(disk, "File System Personality");
                 if (fsType.Length == 0) fsType = FirstValue(disk, "Type (Bundle)");
 
-                bool smartVerified = disk.Contains("SMART Status: Verified", StringComparison.OrdinalIgnoreCase);
-                string smartSummary = Regex.Match(disk, @"SMART Status:\s*(.+?)\s*$", RegexOptions.Multiline) is { Success: true } m
-                    ? m.Groups[1].Value.Trim()
-                    : SvcUtil.L3("no disponible", "not available", "não disponível");
+                string smartSummary = FirstValue(disk, "SMART Status");
+                bool smartVerified = smartSummary.Equals("Verified", StringComparison.OrdinalIgnoreCase);
+                if (smartSummary.Length == 0)
+                    smartSummary = SvcUtil.L3("no disponible", "not available", "não disponível");
 
                 int snapshots = 0;
                 var tm = MacShell.RunSync("tmutil listlocalsnapshots /", 20_000);
@@ -241,8 +238,13 @@ public static class MacDiagnostics
 
     private static string FirstValue(string text, string key)
     {
-        var m = Regex.Match(text, Regex.Escape(key) + @":\s*(.+?)\s*$", RegexOptions.Multiline);
-        return m.Success ? m.Groups[1].Value.Trim() : string.Empty;
+        foreach (string line in text.Split('\n'))
+        {
+            int separator = line.IndexOf(':');
+            if (separator >= 0 && line[..separator].Trim().Equals(key, StringComparison.OrdinalIgnoreCase))
+                return line[(separator + 1)..].Trim();
+        }
+        return string.Empty;
     }
 
     /// <summary>"16 GB" -> bytes (system_profiler); tolera GB/TB/MB.</summary>

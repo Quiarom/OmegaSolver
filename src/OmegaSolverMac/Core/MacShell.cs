@@ -30,13 +30,15 @@ public static class MacShell
         string command,
         IProgress<string>? progress = null,
         CancellationToken cancellationToken = default,
-        int timeoutMs = 600_000)
+        int timeoutMs = 600_000,
+        bool logStandardError = true)
     {
         var buffer = new StringBuilder();
         var stopwatch = Stopwatch.StartNew();
 
-        var startInfo = new ProcessStartInfo(Zsh, $"-c {Quote(command)}")
+        var startInfo = new ProcessStartInfo(Zsh)
         {
+            ArgumentList = { "-c", command },
             UseShellExecute = false,
             CreateNoWindow = true,
             RedirectStandardOutput = true,
@@ -54,7 +56,7 @@ public static class MacShell
         }
 
         process.OutputDataReceived += (_, e) => Capture(e.Data);
-        process.ErrorDataReceived += (_, e) => { if (e.Data is not null) { Capture(e.Data); OmegaLog.Write("[cmd] " + e.Data); } };
+        process.ErrorDataReceived += (_, e) => { if (e.Data is not null) { Capture(e.Data); if (logStandardError) OmegaLog.Write("[cmd] " + e.Data); } };
 
         if (!process.Start())
             return new ShellResult(-1, "No se pudo iniciar /bin/zsh", stopwatch.Elapsed);
@@ -62,11 +64,16 @@ public static class MacShell
         process.BeginOutputReadLine();
         process.BeginErrorReadLine();
 
-        var finished = await Task.Run(() => process.WaitForExit(timeoutMs), cancellationToken)
-            .ConfigureAwait(false);
-        if (!finished)
+        using var deadline = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        deadline.CancelAfter(timeoutMs);
+        try
+        {
+            await process.WaitForExitAsync(deadline.Token).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException) when (deadline.IsCancellationRequested)
         {
             try { if (!process.HasExited) process.Kill(entireProcessTree: true); } catch { }
+            cancellationToken.ThrowIfCancellationRequested();
             stopwatch.Stop();
             string partial; lock (buffer) partial = buffer.ToString();
             return new ShellResult(-1, "Tiempo de espera agotado. " + partial, stopwatch.Elapsed);
@@ -79,10 +86,12 @@ public static class MacShell
 
     public static ShellResult RunSync(string command, int timeoutMs = 15_000)
     {
+        var stopwatch = Stopwatch.StartNew();
         try
         {
-            var startInfo = new ProcessStartInfo(Zsh, $"-c {Quote(command)}")
+            var startInfo = new ProcessStartInfo(Zsh)
             {
+                ArgumentList = { "-c", command },
                 UseShellExecute = false,
                 CreateNoWindow = true,
                 RedirectStandardOutput = true,
@@ -91,24 +100,23 @@ public static class MacShell
                 StandardErrorEncoding = Encoding.UTF8
             };
             using var process = new Process { StartInfo = startInfo };
+            if (!process.Start())
+                return new ShellResult(-1, "No se pudo iniciar /bin/zsh", stopwatch.Elapsed);
+
             var outTask = process.StandardOutput.ReadToEndAsync();
             var errTask = process.StandardError.ReadToEndAsync();
-            process.Start();
             if (!process.WaitForExit(timeoutMs))
             {
                 try { process.Kill(entireProcessTree: true); } catch { }
-                return new ShellResult(-1, "Tiempo de espera agotado.", stopwatchReset());
+                return new ShellResult(-1, "Tiempo de espera agotado.", stopwatch.Elapsed);
             }
-            TimeSpan elapsed() => TimeSpan.FromMilliseconds(0);
             string output = outTask.Result + errTask.Result;
-            return new ShellResult(process.ExitCode, output, elapsed());
+            return new ShellResult(process.ExitCode, output, stopwatch.Elapsed);
         }
         catch (Exception ex)
         {
-            return new ShellResult(-1, ex.Message, TimeSpan.Zero);
+            return new ShellResult(-1, ex.Message, stopwatch.Elapsed);
         }
-
-        static TimeSpan stopwatchReset() => TimeSpan.Zero;
     }
 
     /// <summary>
@@ -119,12 +127,13 @@ public static class MacShell
         string command,
         IProgress<string>? progress = null,
         CancellationToken cancellationToken = default,
-        int timeoutMs = 600_000)
+        int timeoutMs = 600_000,
+        bool logStandardError = true)
     {
-        var script = $"do shell script {AppleScriptQuote(command)} with administrator privileges";
-        var args = $"-e {AppleScriptQuote(script)}";
-        var startInfo = new ProcessStartInfo("/usr/bin/osascript", args)
+        var script = $"do shell script {AppleScriptQuote(command)} with administrator privileges without altering line endings";
+        var startInfo = new ProcessStartInfo("/usr/bin/osascript")
         {
+            ArgumentList = { "-e", script },
             UseShellExecute = false,
             CreateNoWindow = true,
             RedirectStandardOutput = true,
@@ -136,7 +145,8 @@ public static class MacShell
         var stopwatch = Stopwatch.StartNew();
         using var process = new Process { StartInfo = startInfo };
         process.OutputDataReceived += (_, e) => { if (e.Data is not null) lock (buffer) buffer.AppendLine(e.Data); };
-        process.ErrorDataReceived += (_, e) => { if (e.Data is not null) { lock (buffer) buffer.AppendLine(e.Data); OmegaLog.Write("[sudo] " + e.Data); } };
+        process.ErrorDataReceived += (_, e) => { if (e.Data is not null) { lock (buffer) buffer.AppendLine(e.Data); if (logStandardError) OmegaLog.Write("[sudo] " + e.Data); } };
+        cancellationToken.ThrowIfCancellationRequested();
         progress?.Report("osascript: solicitando permisos de administrador...");
 
         if (!process.Start())
@@ -144,19 +154,27 @@ public static class MacShell
 
         process.BeginOutputReadLine();
         process.BeginErrorReadLine();
-        var finished = await Task.Run(() => process.WaitForExit(timeoutMs), cancellationToken).ConfigureAwait(false);
-        if (!finished)
+        using var deadline = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        deadline.CancelAfter(timeoutMs);
+        try
+        {
+            await process.WaitForExitAsync(deadline.Token).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException) when (deadline.IsCancellationRequested)
         {
             try { if (!process.HasExited) process.Kill(entireProcessTree: true); } catch { }
+            cancellationToken.ThrowIfCancellationRequested();
+            return new ShellResult(-1, "osascript timed out", stopwatch.Elapsed);
         }
         stopwatch.Stop();
         string output; lock (buffer) output = buffer.ToString();
-        int code = finished ? process.ExitCode : -1;
+        int code = process.ExitCode;
         if (code != 0 && output.Contains("User canceled", StringComparison.OrdinalIgnoreCase))
             output = "El usuario cancelo la elevacion.";
         return new ShellResult(code, output, stopwatch.Elapsed);
     }
 
     private static string AppleScriptQuote(string text) =>
-        "\"" + text.Replace("\\", "\\\\").Replace("\"", "\\\"") + "\"";
+        "\"" + text.Replace("\\", "\\\\").Replace("\"", "\\\"")
+            .Replace("\r", "\\r").Replace("\n", "\\n") + "\"";
 }

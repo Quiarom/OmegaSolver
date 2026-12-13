@@ -29,6 +29,7 @@ public partial class MainWindow : Window
 
         ThemeManager.ThemeChanged += OnThemeChanged;
         BuildChrome();
+        BuildModeUI();
         SetMode(false);
         ApplyLanguage();
 
@@ -157,14 +158,24 @@ public partial class MainWindow : Window
 
     // ------------------------------------------------------------ tarjetas
 
-    private sealed record ActionCard(string TitleKey, string DescKey, Func<IProgress<string>, CancellationToken, Task> Run);
+    private sealed record ActionCard(string TitleKey, string DescKey, Func<IProgress<string>, CancellationToken, Task<OpResult>>? Run = null)
+    {
+        public ActionCard(string titleKey, string descKey, Func<IProgress<string>, CancellationToken, Task> run)
+            : this(titleKey, descKey, async (p, ct) =>
+            {
+                await run(p, ct);
+                return new OpResult(true, "");
+            })
+        {
+        }
+    }
 
     private List<Border> BasicCards() => new()
     {
-        MakeCard(new ActionCard("Act_AllInOne", "Act_AllInOne_D", AllInOneAsync)),
-        MakeCard(new ActionCard("Act_Caches", "Act_Caches_D", CachesAsync)),
-        MakeCard(new ActionCard("Act_Trash", "Act_Trash_D", TrashAsync)),
-        MakeCard(new ActionCard("Act_Logs", "Act_Logs_D", LogsAsync)),
+        MakeCard(new ActionCard("Act_AllInOne", "Act_AllInOne_D")),
+        MakeCard(new ActionCard("Act_Caches", "Act_Caches_D")),
+        MakeCard(new ActionCard("Act_Trash", "Act_Trash_D")),
+        MakeCard(new ActionCard("Act_Logs", "Act_Logs_D")),
         MakeCard(new ActionCard("Act_Purge", "Act_Purge_D", PurgeAsync)),
         MakeCard(new ActionCard("Act_Dns", "Act_Dns_D", DnsAsync))
     };
@@ -193,7 +204,7 @@ public partial class MainWindow : Window
             Padding = new Avalonia.Thickness(14, 6),
             Background = Res("ThemeCleanBackground")
         };
-        button.Click += (_, _) => _ = RunWithOverlay(card, button);
+        button.Click += (_, _) => _ = RunCardAsync(card, button);
         var stack = new StackPanel { Spacing = 8 };
         stack.Children.Add(title);
         stack.Children.Add(desc);
@@ -221,7 +232,7 @@ public partial class MainWindow : Window
         txtBadge.Text = BetaGate.Badge;
         lblLang.Text = MacLoc.L("St_Lang");
         lblTheme.Text = MacLoc.L("St_Theme");
-        chkLow.Content = MacLoc.L("St_LowMode");
+        ToolTip.SetTip(chkLow, MacLoc.L("St_LowMode"));
         btnExport.Content = "⤓ " + MacLoc.L("Beta_Export");
         btnModeBasic.Content = MacLoc.L("Mode_Basic");
         btnModeAdvanced.Content = MacLoc.L("Mode_Advanced");
@@ -234,7 +245,7 @@ public partial class MainWindow : Window
             {
                 title.Text = MacLoc.L(titleKey);
                 desc.Text = MacLoc.L(descKey);
-                button.Content = "▶ " + MacLoc.L("Run_Ok");
+                button.Content = "▶ " + MacLoc.L("Run_Action");
             }
         }
     }
@@ -299,7 +310,8 @@ public partial class MainWindow : Window
 
     // ------------------------------------------------- acciones (port V5)
 
-    private async Task RunWithOverlay(ActionCard card, Button button)
+    private async Task RunWithOverlay(ActionCard card, Button button,
+        Func<IProgress<string>, CancellationToken, Task<OpResult>>? run = null)
     {
         string title = MacLoc.L(card.TitleKey);
         SetStatus("▶ " + title);
@@ -310,9 +322,16 @@ public partial class MainWindow : Window
         });
         try
         {
-            await card.Run(progress, CancellationToken.None);
-            SetStatus("✔ " + title + " - " + MacLoc.L("Run_Ok"));
-            OmegaLog.Write("[OK] " + title);
+            var action = run ?? card.Run ?? throw new InvalidOperationException();
+            var result = await action(progress, CancellationToken.None);
+            string status = result.Ok ? MacLoc.L("Run_Ok") : result.Partial
+                ? SvcUtil.L3("Incompleto", "Incomplete", "Incompleto")
+                : SvcUtil.L3("No se pudo completar", "Could not complete", "Não foi possível concluir");
+            string summary = $"{title} - {status}";
+            SetStatus((result.Ok ? "✔ " : result.Partial ? "⚠ " : "✖ ") + summary);
+            OmegaLog.Write(result.Ok ? "[OK] " + title : (result.Partial ? "[!] " : "[X] ") + summary);
+            if (!string.IsNullOrEmpty(result.Message)) OmegaLog.Write(result.Message);
+            if (!string.IsNullOrEmpty(result.Detail)) OmegaLog.Write(result.Detail);
         }
         catch (Exception ex)
         {
@@ -333,42 +352,28 @@ public partial class MainWindow : Window
 
     // Acciones del Modo Básico
 
-    private async Task AllInOneAsync(IProgress<string> p, CancellationToken ct)
+    private async Task<OpResult> AllInOneAsync(MacCleanup.CleanupPlan plan, IProgress<string> p, CancellationToken ct)
     {
         OmegaLog.Write("[*] " + MacLoc.L("Act_AllInOne"));
-        var cleaned = await MacCleanup.CleanAsync(deep: false, includeTrash: true, p, ct);
-        await MacCleanup.FlushDnsAsync(p, ct);
-        await MacCleanup.PurgeMemoryAsync(p, ct);
-        p.Report(string.Format(MacLoc.L("Beta_Cleanup_Report"),
-            cleaned.Items.Sum(i => i.Files).ToString("N0"), ThemeManager.HumanizeBytes(cleaned.TotalBytes)));
+        var cleaned = await MacCleanup.ApplyAsync(plan, p, ct);
+        var dns = await MacCleanup.FlushDnsAsync(p, ct);
+        var purge = await MacCleanup.PurgeMemoryAsync(p, ct);
+        var purgeDetail = $"{MacLoc.L("Act_Purge")}: {purge.Message}";
+        if (!string.IsNullOrWhiteSpace(purge.Detail))
+            purgeDetail += $" — {purge.Detail}";
+        bool ok = cleaned.Ok && dns.Ok && purge.Ok;
+        return new OpResult(ok, cleaned.Message,
+            string.Join("\n", new[] { cleaned.Detail, dns.Detail, purgeDetail }.Where(detail => !string.IsNullOrEmpty(detail))))
+        {
+            Partial = !ok && (cleaned.Ok || cleaned.Partial || dns.Ok || dns.Partial || purge.Ok)
+        };
     }
 
-    private async Task CachesAsync(IProgress<string> p, CancellationToken ct)
-    {
-        var cleaned = await MacCleanup.CleanAsync(deep: false, includeTrash: false, p, ct);
-        p.Report(string.Format(MacLoc.L("Beta_Cleanup_Report"),
-            cleaned.Items.Sum(i => i.Files).ToString("N0"), ThemeManager.HumanizeBytes(cleaned.TotalBytes)));
-    }
+    private Task<OpResult> PurgeAsync(IProgress<string> p, CancellationToken ct) =>
+        MacCleanup.PurgeMemoryAsync(p, ct);
 
-    private async Task TrashAsync(IProgress<string> p, CancellationToken ct)
-    {
-        var (files, bytes) = await MacCleanup.MeasureTrashAsync();
-        p.Report($"~/.Trash: {files} archivos, {ThemeManager.HumanizeBytes(bytes)}");
-        Report(p, await MacCleanup.EmptyTrashAsync(p, ct));
-    }
-
-    private async Task LogsAsync(IProgress<string> p, CancellationToken ct)
-    {
-        var cleaned = await MacCleanup.CleanAsync(deep: true, includeTrash: false, p, ct);
-        p.Report(string.Format(MacLoc.L("Beta_Cleanup_Report"),
-            cleaned.Items.Sum(i => i.Files).ToString("N0"), ThemeManager.HumanizeBytes(cleaned.TotalBytes)));
-    }
-
-    private async Task PurgeAsync(IProgress<string> p, CancellationToken ct) =>
-        Report(p, await MacCleanup.PurgeMemoryAsync(p, ct));
-
-    private async Task DnsAsync(IProgress<string> p, CancellationToken ct) =>
-        Report(p, await MacCleanup.FlushDnsAsync(p, ct));
+    private Task<OpResult> DnsAsync(IProgress<string> p, CancellationToken ct) =>
+        MacCleanup.FlushDnsAsync(p, ct);
 
     // Acciones del Modo Avanzado
 

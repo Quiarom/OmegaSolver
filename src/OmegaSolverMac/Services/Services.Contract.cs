@@ -3,11 +3,15 @@ using OmegaSolver.Core;
 namespace OmegaSolver.Services;
 
 /// <summary>Tipos compartidos de los servicios macOS. Espejo de los modelos de la V5.</summary>
-public sealed record OpResult(bool Ok, string Message, string Detail = "");
+public sealed record OpResult(bool Ok, string Message, string Detail = "")
+{
+    public bool Partial { get; init; }
+}
 
 public sealed record CleanItem(string Label, int Files, long Bytes);
 
-public sealed record CleanupPreviewItem(string Label, string Path, int Files, long Bytes);
+public sealed record CleanupPreviewItem(string Label, string Path, int Files, long Bytes, int Excluded, int Errors,
+    bool RequiresElevation = false, int Directories = 0);
 
 public sealed record ProcessInfo(int Pid, int Ppid, double Cpu, double MemPct, long RssBytes, string State, string Command);
 

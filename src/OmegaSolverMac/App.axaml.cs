@@ -29,7 +29,7 @@ public class App : Application
             {
                 desktop.MainWindow = new BetaGateWindow(expired: true);
             }
-            else if (BetaGate.HasValidSession())
+            else if (!BetaGate.IsEnabled || BetaGate.HasValidSession())
             {
                 desktop.MainWindow = new MainWindow();
             }

@@ -51,7 +51,7 @@ public static class OmegaLog
         string stamp = DateTime.Now.ToString("yyyyMMdd_HHmmss");
         string path = Path.Combine(BetaDirectory, $"OmegaSolver_BetaReport_{stamp}.log");
         var sb = new StringBuilder();
-        sb.AppendLine("=== OMEGASOLVER v5.1.0-BETA [PRIVATE MACOS BUILD] - REPORTE BETA ===");
+        sb.AppendLine($"=== {OmegaSolver.Beta.BetaGate.Badge} - REPORTE BETA ===");
         sb.AppendLine("Fecha: " + DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss"));
         try
         {
@@ -64,7 +64,7 @@ public static class OmegaLog
         try
         {
             foreach (var file in System.IO.Directory.GetFiles(BetaDirectory, "beta_*.log")
-                .OrderBy(f => f).Take(14))
+                .OrderBy(f => f, StringComparer.Ordinal).TakeLast(14))
             {
                 sb.AppendLine($"----- {Path.GetFileName(file)} -----");
                 sb.AppendLine(File.ReadAllText(file));
