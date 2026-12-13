@@ -74,7 +74,7 @@ public sealed class ExtensionHost : IDisposable
     /// Carga una extension desde su carpeta (o desde un .omegaext, que se extrae primero).
     /// Lanza con un mensaje claro si la firma, el manifiesto o la inicializacion fallan.
     /// </summary>
-    public LoadedExtension? Load(string folderOrPkg)
+    public LoadedExtension Load(string folderOrPkg)
     {
         var folder = folderOrPkg;
         if (File.Exists(folderOrPkg) && folderOrPkg.EndsWith(".omegaext", StringComparison.OrdinalIgnoreCase))

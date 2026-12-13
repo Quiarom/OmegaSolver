@@ -24,6 +24,7 @@
   </PropertyGroup>
 
   <ItemGroup>
+    <PackageReference Include="FluentFTP" Version="[55.0.0]" />
     <PackageReference Include="System.Management" Version="10.0.0" />
   </ItemGroup>
 
@@ -39,6 +40,11 @@
     <EmbeddedResource Remove="Omega.Extensions.API\**" />
     <EmbeddedResource Remove="Omega.Extensions.Host\**" />
     <EmbeddedResource Remove="Omega.Extensions.OmegaScript\**" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <InternalsVisibleTo Include="OmegaSolver.Tests" />
+    <EmbeddedResource Include="THIRD-PARTY-NOTICES.txt" LogicalName="OmegaSolver.THIRD-PARTY-NOTICES.txt" />
   </ItemGroup>
 
   <ItemGroup>

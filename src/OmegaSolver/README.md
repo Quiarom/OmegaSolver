@@ -369,6 +369,7 @@ Requisitos: **.NET 10 SDK** y, para el instalador, **Inno Setup 6**.
 git clone https://github.com/OMEGAALPHA10/OmegaSolver.git
 cd OmegaSolver
 dotnet build OmegaSolver.slnx -c Release
+dotnet test OmegaSolver.slnx -c Release --no-build
 ```
 
 O con el script del proyecto, que además ejecuta el autotest y publica un único `.exe`:
@@ -403,12 +404,13 @@ powershell -ExecutionPolicy Bypass -File scripts\update-winget-manifest.ps1
 winget validate --manifest installer\winget
 ```
 
-### Modos de consola (usuarios avanzados)
+### Modos de inicio (usuarios avanzados)
 
 ```text
 OmegaSolver.exe --version             muestra la versión
-OmegaSolver.exe --selftest [ruta]     autotest interno y escribe un reporte
-OmegaSolver.exe --uicheck             valida que el XAML incrustado carga
+OmegaSolver.exe --offline             abre la GUI con solo Manual y Extensiones, sin tareas de inicio
+OmegaSolver.exe --selftest [ruta]     autotest de lectura y escribe un reporte
+OmegaSolver.exe --uicheck             prueba las vistas sin tareas de inicio ni guardar el reporte de limpieza
 OmegaSolver.exe --datacheck           valida temas, idiomas y catálogos
 OmegaSolver.exe --clean-safe          limpieza segura sin interfaz
 OmegaSolver.exe --restore-point       crea un punto de restauración

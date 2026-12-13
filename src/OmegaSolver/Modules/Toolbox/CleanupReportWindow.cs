@@ -41,10 +41,14 @@ public static class CleanupReportWindow
     };
 
     public static string Save(IEnumerable<CleanItem> items, string kind, DateTime started, TimeSpan duration)
+        => Save(items, kind, started, duration, AppPaths.ReportsDir);
+
+    internal static string Save(IEnumerable<CleanItem> items, string kind, DateTime started, TimeSpan duration,
+        string reportsDirectory)
     {
         try
         {
-            Directory.CreateDirectory(AppPaths.ReportsDir);
+            Directory.CreateDirectory(reportsDirectory);
             var file = new ReportFile
             {
                 Kind = kind,
@@ -63,7 +67,7 @@ public static class CleanupReportWindow
             }
             file.TotalMB = Math.Round(file.TotalMB, 2);
 
-            string path = Path.Combine(AppPaths.ReportsDir,
+            string path = Path.Combine(reportsDirectory,
                 $"limpieza-{DateTime.Now:yyyyMMdd-HHmmss}.json");
             File.WriteAllText(path, JsonSerializer.Serialize(file, JsonOptions));
             return path;
@@ -76,16 +80,22 @@ public static class CleanupReportWindow
     }
 
     public static void Show(Window? owner, IEnumerable<CleanItem> items, string kind,
-        DateTime started, TimeSpan duration)
+        DateTime started, TimeSpan duration) => Show(owner, items, kind, started, duration, preview: false);
+
+    internal static void ShowPreview(Window owner, IEnumerable<CleanItem> items, string kind,
+        DateTime started, TimeSpan duration) => Show(owner, items, kind, started, duration, preview: true);
+
+    private static void Show(Window? owner, IEnumerable<CleanItem> items, string kind,
+        DateTime started, TimeSpan duration, bool preview)
     {
         try
         {
+            var list = items?.Where(i => i is not null).ToList() ?? new List<CleanItem>();
+            string saved = preview ? string.Empty : Save(list, kind, started, duration);
+            if (!preview && !Settings.Load().ShowCleanupReport) return;
+
             var palette = Palettes.Current();
             if (palette is null) return;
-
-            var list = items?.Where(i => i is not null).ToList() ?? new List<CleanItem>();
-            string saved = Save(list, kind, started, duration);
-            if (!Settings.Load().ShowCleanupReport) return;
 
             var values = new Dictionary<string, string>
             {
@@ -163,7 +173,9 @@ public static class CleanupReportWindow
             var close = ViewLoader.Find<Button>(window, "btnRepClose");
             if (close is not null) close.Click += (_, _) => { try { window.Close(); } catch { } };
             var folder = ViewLoader.Find<Button>(window, "btnRepFolder");
-            if (folder is not null)
+            if (folder is not null && preview)
+                folder.Visibility = Visibility.Collapsed;
+            else if (folder is not null)
             {
                 folder.Click += (_, _) =>
                 {

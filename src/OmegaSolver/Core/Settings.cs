@@ -1,3 +1,4 @@
+using System.IO;
 using System.Text;
 using System.Text.Encodings.Web;
 using System.Text.Json;
@@ -39,6 +40,12 @@ public sealed class Settings
     public List<CustomButton> CustomButtons { get; set; } = new();
 
     public static string FilePath => AppPaths.SettingsPath;
+
+    internal static Settings ReadForCleanupPreview(Stream stream)
+    {
+        using var reader = new StreamReader(stream, leaveOpen: true);
+        return JsonSerializer.Deserialize<Settings>(reader.ReadToEnd(), Options) ?? new Settings();
+    }
 
     public static Settings Load()
     {

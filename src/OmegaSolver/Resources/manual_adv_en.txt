@@ -33,13 +33,13 @@ I|/LOG+|Appends the log to %TEMP%\OmegaRobo.log without overwriting previous run
 I|Exit codes|They are a bitmask: 1 copied, 2 extras, 4 mismatched, 8 failed, 16 fatal error. The app warns when the result is 8 or higher.
 Q|If the destination asks for credentials, create the session with net use \\IP\Share before copying. The app removes it when done.
 
-H|FTP
-P|FTP covers destinations that do not speak SMB, such as Android apps, TVs or consoles. The implementation uses WebClient and uploads files one by one.
+H|FTPS
+P|FTPS sends files to destinations that do not support SMB. The server must support explicit TLS (AUTH TLS) and present a valid certificate for the specified host name or IP address.
 I|Destination format|ftp://IP:Port/Path. The standard port is 21; many mobile servers use 2121 or 2221.
 I|Anonymous mode|If the server allows it, user anonymous and empty password. The app tries it when no credentials are given.
 I|Recursive upload|Walks the local folder and mirrors the structure on the server, reporting OK or failure per file.
 I|Limitation|This version only sends. To receive files use SMB or the server own download.
-Q|FTP travels unencrypted. Use it only on trusted networks; for the Internet prefer SFTP or HTTPS.
+Q|Credentials and files are encrypted. Plain FTP, implicit FTPS and SFTP are not supported.
 
 H|Deep maintenance
 P|Advanced cleanup touches caches Windows uses internally. Before running it, the app stops the involved services and restarts them afterwards.
@@ -111,8 +111,9 @@ Q|Restoring a system point is more powerful than reverting the journal. Use the 
 
 H|Diagnostics and console modes
 P|The executable includes console modes to verify the installation without opening the UI. They are useful for support and headless machines.
-I|--selftest|Checks storage, space, restore points, scheduler, processes, journal, cleanup and hash. Writes a report and returns 0 if all pass.
-I|--uicheck|Opens and closes every window to detect view or style loading failures.
+I|--offline|Opens the GUI with only Manual and Extensions available, without startup tasks.
+I|--selftest|Checks storage, space, restore points, scheduler, processes, cleanup and hash without writing to the registry. Writes a report and returns 0 if all pass.
+I|--uicheck|Opens and closes views to detect loading failures without startup tasks or saving a cleanup report.
 I|--datacheck|Verifies string counts per language, themes and sub-palettes, and generated brushes.
 I|--clean-safe and --restore-point|Run a safe cleanup or create a restore point from the command line.
 Q|Results are also written to the app log. Attach that file when requesting support.

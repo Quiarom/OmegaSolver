@@ -1,7 +1,9 @@
 using System.Diagnostics;
 using System.Globalization;
+using System.IO;
 using System.Text;
 using System.Windows;
+using Microsoft.Win32;
 using OmegaSolver.Core;
 using OmegaSolver.Features;
 
@@ -210,22 +212,19 @@ public static class RepairOps
 
     public static async Task QosAsync()
     {
+        if (Owner is not { } owner) return;
+        string title = Loc.Get("Task_QoS_Title");
+        var result = new QosResult(QosStatus.Failed, "Qos_Unexpected");
         try
         {
-            if (Owner is null) return;
-            await TaskRunner.RunAsync(Owner, Loc.Get("Task_QoS_Title"), Steps("Task_QoS_Step", 3),
-                async (_, _) =>
+            await TaskRunner.RunAsync(owner, title, Steps("Task_QoS_Step", 3),
+                async (_, ct) =>
                 {
-                    await Task.Run(() =>
-                    {
-                        OmegaState.Current.SaveBeforeQoSChange();
-                        using var key = Microsoft.Win32.Registry.LocalMachine.CreateSubKey(
-                            @"SOFTWARE\Policies\Microsoft\Windows\Psched");
-                        key?.SetValue("NonBestEffortLimit", 0, Microsoft.Win32.RegistryValueKind.DWord);
-                    });
-                }, 900, Loc.Get("Task_QoS_Title"));
+                    result = await Task.Run(() => RunQos(restoring: false), ct);
+                }, 900, title, reportErrors: false);
         }
-        catch { }
+        catch (Exception ex) { LogQosError(ex); }
+        ShowQosResult(owner, title, result);
     }
 
     public static async Task FullRepairAsync()
@@ -236,10 +235,12 @@ public static class RepairOps
             if (!Confirm.Action(Loc.Get("Confirm_FullRepair_Title"), Loc.Get("Confirm_FullRepair_Message"))) return;
             var info = DriveService.Selected();
 
-            await TaskRunner.RunProcessAsync(Owner, Loc.Get("Task_FullRepair_Title"), Steps("Task_FullRepair_Step", 6),
-                (_, _) =>
+            string? cancellationNotice = null;
+            bool completed = await TaskRunner.RunProcessAsync(Owner, Loc.Get("Task_FullRepair_Title"), Steps("Task_FullRepair_Step", 6),
+                (_, ct) =>
                 {
-                    CleanupOps.BasicTempCleanup();
+                    RunFullRepairTempStep(CleanupOps.BasicTempCleanup, info is not null, ct,
+                        notice => cancellationNotice = notice);
                     SystemTools.Hidden("ipconfig.exe", "/flushdns");
                     var processes = new List<Process?>();
                     if (info is not null)
@@ -249,6 +250,8 @@ public static class RepairOps
                     }
                     return Task.FromResult(processes.ToArray());
                 }, 900, Loc.Get("Task_FullRepair_Title"));
+            if (!completed && cancellationNotice is not null)
+                Log.Write(cancellationNotice);
         }
         catch (Exception ex)
         {
@@ -257,64 +260,136 @@ public static class RepairOps
         }
     }
 
-    public static async Task RevertAsync()
+    internal static void RunFullRepairTempStep(Action<CancellationToken> cleanTemp, bool repairDisk,
+        CancellationToken token, Action<string> reportCancellation)
     {
         try
         {
-            if (Owner is null) return;
-            if (!Confirm.Action(Loc.Get("Revert_Confirm_Title"), Loc.Get("Revert_Confirm_Message"))) return;
-
-            await TaskRunner.RunAsync(Owner, Loc.Get("Task_Revert_Title"), Steps("Task_Revert_Step", 4),
-                async (_, _) => await Task.Run(RevertChanges),
-                900, Loc.Get("Task_Revert_Title"));
+            cleanTemp(token);
+            token.ThrowIfCancellationRequested();
         }
-        catch { }
+        catch (OperationCanceledException)
+        {
+            string steps = repairDisk ? "DNS, SFC y DISM" : "DNS";
+            reportCancellation($"[WARN] Reparacion completa cancelada durante Temporales. Pasos no iniciados: {steps}.");
+            throw;
+        }
     }
 
-    private static void RevertChanges()
+    public static async Task RevertAsync()
+    {
+        if (Owner is not { } owner) return;
+        if (!Confirm.Action(Loc.Get("Revert_Confirm_Title"), Loc.Get("Revert_Confirm_Message"))) return;
+        string title = Loc.Get("Task_Revert_Title");
+        var result = new QosResult(QosStatus.Failed, "Qos_Unexpected");
+        try
+        {
+            await TaskRunner.RunAsync(owner, title, Steps("Task_Revert_Step", 4),
+                async (_, ct) => { result = await Task.Run(RevertChanges, ct); },
+                900, title, reportErrors: false);
+        }
+        catch (Exception ex) { Log.Write(Loc.Get("Log_TaskError", ex.Message)); }
+        ShowQosResult(owner, title, result);
+    }
+
+    private static QosResult RevertChanges() => RevertChanges(OmegaState.ReadForRevert,
+        () => RunQos(restoring: true), args => SystemTools.Hidden("powercfg.exe", args),
+        state => state.RestoreSavedServices());
+
+    internal static QosResult RevertChanges(Func<OmegaState> readState, Func<QosResult> restoreQos,
+        Action<string[]> runPowerCfg, Action<OmegaState.RevertSnapshot> restoreServices)
     {
         Log.Write(Loc.Get("Revert_Start"));
         try
         {
-            var state = OmegaState.Current;
-            if (!string.IsNullOrWhiteSpace(state.PowerPlan.OriginalSchemeGuid))
-            {
-                SystemTools.Hidden("powercfg.exe", "-setactive", state.PowerPlan.OriginalSchemeGuid!);
-                Log.Write(Loc.Get("Revert_PowerRestored"));
-            }
+            var result = restoreQos();
+            var state = ReadRevertState(readState) ?? ReadRevertState(readState);
+            if (state is null)
+                return result.Status == QosStatus.Done ? new(QosStatus.Partial, "Qos_Unexpected") : result;
 
-            const string qosSub = @"SOFTWARE\Policies\Microsoft\Windows\Psched";
-            try
+            RestorePowerPlan(state);
+            if (state.OriginalHibernationEnabled == true)
             {
-                using var key = Microsoft.Win32.Registry.LocalMachine.OpenSubKey(qosSub);
-                if (key is not null)
-                {
-                    if (state.QoS.OriginalValueExists && state.QoS.OriginalValue is not null)
-                    {
-                        SystemTools.Hidden("reg.exe", "add", @"HKLM\" + qosSub, "/v", "NonBestEffortLimit",
-                            "/t", "REG_DWORD", "/d", state.QoS.OriginalValue.Value.ToString(CultureInfo.InvariantCulture),
-                            "/f");
-                        Log.Write(Loc.Get("Revert_QoSRestored"));
-                    }
-                    else
-                    {
-                        SystemTools.Hidden("reg.exe", "delete", @"HKLM\" + qosSub, "/v", "NonBestEffortLimit", "/f");
-                        Log.Write(Loc.Get("Revert_QoSRemoved"));
-                    }
-                }
-            }
-            catch { }
-
-            if (state.FastStartup.OriginalHibernationEnabled == true)
-            {
-                SystemTools.Hidden("powercfg.exe", "-h", "on");
+                runPowerCfg(["-h", "on"]);
                 Log.Write(Loc.Get("Revert_Hibernation"));
             }
 
-            OmegaState.RestoreServices();
-            Log.Write(Loc.Get("Revert_Done"));
+            restoreServices(state);
+            return result;
         }
-        catch (Exception ex) { Log.Write(Loc.Get("Clean_Error", ex.Message)); }
+        catch (Exception ex)
+        {
+            Log.Write(Loc.Get("Clean_Error", ex.Message));
+            return new(QosStatus.Failed, "Qos_Unexpected");
+        }
+
+        void RestorePowerPlan(OmegaState.RevertSnapshot state)
+        {
+            if (string.IsNullOrWhiteSpace(state.OriginalSchemeGuid)) return;
+            runPowerCfg(["-setactive", state.OriginalSchemeGuid]);
+            Log.Write(Loc.Get("Revert_PowerRestored"));
+        }
+    }
+
+    private static OmegaState.RevertSnapshot? ReadRevertState(Func<OmegaState> readState)
+    {
+        try { return readState().SnapshotForRevert(); }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            Log.Write(Loc.Get("Clean_Error", ex.Message));
+            return null;
+        }
+    }
+
+    private static QosOperation QosWork(OmegaState state) =>
+        new(new QosRegistry(Registry.LocalMachine, QosRegistry.Subkey), state.SaveQosState, LogQosError);
+
+    private static QosResult RunQos(bool restoring) => RunQos(restoring, OmegaState.QosGate,
+        () => OmegaState.Current, OmegaState.ReadQosForOperation, QosWork);
+
+    internal static QosResult RunQos(bool restoring, QosOperationGate gate, Func<OmegaState> current,
+        Func<QosState> readQos, Func<OmegaState, QosOperation> createOperation)
+    {
+        try
+        {
+            return gate.Run(restoring, () =>
+            {
+                var state = RetryStateRead(current);
+                var saved = RetryStateRead(readQos);
+                var operation = createOperation(state);
+                return restoring ? operation.Restore(saved) : operation.Apply(saved);
+            });
+        }
+        catch (Exception ex) when (ex is UnauthorizedAccessException or IOException)
+        {
+            LogQosError(ex);
+            return new(restoring ? QosStatus.Partial : QosStatus.Failed, "Qos_Unexpected");
+        }
+    }
+
+    private static T RetryStateRead<T>(Func<T> read)
+    {
+        try { return read(); }
+        catch (IOException ex) when (ex.InnerException is null or IOException)
+        {
+            return read();
+        }
+    }
+
+    private static void LogQosError(Exception ex) => Log.Write("[QoS] " + ex.Message);
+
+    internal static void ShowQosResult(Window owner, string title, QosResult result)
+    {
+        string status = Loc.Get(result.Status switch
+        {
+            QosStatus.Done => "Qos_ResultDone",
+            QosStatus.Partial => "Qos_ResultPartial",
+            _ => "Qos_ResultFailed"
+        });
+        string message = result.Detail is null ? status : status + "\n\n" + Loc.Get(result.Detail);
+        Log.Write(title + ": " + message.Replace("\n\n", " — "));
+        MessageBox.Show(owner, message, title, MessageBoxButton.OK,
+            result.Status == QosStatus.Done ? MessageBoxImage.Information : MessageBoxImage.Warning);
     }
 
     public static async Task RestorePointAsync()

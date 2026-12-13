@@ -23,7 +23,7 @@ public static class ManifestSignature
             ?? throw new InvalidOperationException("No se encontro la clave publica embebida " + CertResource);
         using var ms = new MemoryStream();
         stream.CopyTo(ms);
-        var cert = new X509Certificate2(ms.ToArray());
+        using var cert = X509CertificateLoader.LoadCertificate(ms.ToArray());
         var rsa = cert.GetRSAPublicKey() ?? throw new InvalidOperationException("El certificado embebido no contiene clave RSA");
         return rsa;
     }
@@ -54,7 +54,7 @@ public static class ManifestSignature
     /// <summary>Firma bytes con un PFX (para scripts/pack: validacion local del pipeline).</summary>
     public static byte[] SignData(byte[] data, string pfxPath, string password)
     {
-        var cert = new X509Certificate2(pfxPath, password, X509KeyStorageFlags.EphemeralKeySet);
+        using var cert = X509CertificateLoader.LoadPkcs12FromFile(pfxPath, password, X509KeyStorageFlags.EphemeralKeySet);
         using var rsa = cert.GetRSAPrivateKey() ?? throw new InvalidOperationException("El PFX no tiene clave privada RSA");
         return rsa.SignData(data, HashAlgorithmName.SHA256, RSASignaturePadding.Pkcs1);
     }

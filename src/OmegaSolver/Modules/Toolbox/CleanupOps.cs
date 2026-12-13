@@ -8,6 +8,8 @@ using OmegaSolver.Modules.Cleanup;
 namespace OmegaSolver.Modules.Toolbox;
 
 public sealed record CleanItem(string? Path, int Files, double MB, int? EventLogs = null, bool RecycleBin = false);
+internal sealed record OneClickCleanupResult(CleanupApplyResult Files, IReadOnlyList<string> FailedSteps,
+    IReadOnlyList<CleanItem> Report, bool TimedOut = false);
 
 /// <summary>Limpieza: temporales, profunda, logs, 1-clic, controladores y archivos bloqueados.</summary>
 public static class CleanupOps
@@ -31,11 +33,34 @@ public static class CleanupOps
         return new CleanItem(path, count, Math.Round(bytes / 1048576d, 2));
     }
 
-    private static async Task DeleteContentsAsync(string path, CancellationToken ct)
+    private static async Task DeleteContentsAsync(string path, List<string> errors, CancellationToken ct)
     {
+        ct.ThrowIfCancellationRequested();
         if (!Directory.Exists(path)) return;
         SystemTools.TakeOwnership(path);
-        await CleanupEngine.RunAsync(new[] { new CleanupTarget(path, path, false) }, null, ct);
+        await CollectCleanupWarningsAsync(errors,
+            report => CleanupEngine.RunAsync([new CleanupTarget(path, path, false)], null, ct, report));
+    }
+
+    internal static async Task<CleanupReport> CollectCleanupWarningsAsync(
+        List<string> errors, Func<CleanupReport, Task> cleanup)
+    {
+        var report = new CleanupReport();
+        try
+        {
+            await cleanup(report).ConfigureAwait(false);
+            return report;
+        }
+        finally
+        {
+            errors.AddRange(report.Errors);
+        }
+    }
+
+    internal static void LogCleanupErrors(IEnumerable<string> errors, string prefix = "")
+    {
+        foreach (string[] batch in errors.Chunk(32))
+            Log.Write(prefix + string.Join(Environment.NewLine + prefix, batch));
     }
 
     /// <summary>Write-OmegaCleanReport.</summary>
@@ -74,11 +99,12 @@ public static class CleanupOps
 
     // ---------- Temporales ----------
 
-    private static List<CleanItem> CollectBasicTemp()
+    private static List<CleanItem> CollectBasicTemp(List<string> errors, CancellationToken ct)
     {
         var items = new List<CleanItem>();
         foreach (var path in new[] { Path.GetTempPath(), Path.Combine(WinDir, "Temp") })
         {
+            ct.ThrowIfCancellationRequested();
             if (string.IsNullOrWhiteSpace(path)) continue;
             if (Directory.Exists(path))
             {
@@ -92,24 +118,27 @@ public static class CleanupOps
             }
         }
 
-        items.AddRange(CleanCustomPaths(null));
+        items.AddRange(CleanCustomPaths(null, errors, ct));
         return items;
     }
 
     /// <summary>Start-BasicTempCleanup (incluye reporte en el log).</summary>
-    public static void BasicTempCleanup()
+    public static void BasicTempCleanup(CancellationToken ct)
     {
+        var errors = new List<string>();
         Log.Write(Loc.Get("Clean_Basic_Start"));
         try
         {
-            WriteReport(CollectBasicTemp());
-            Log.Write(Loc.Get("Clean_Basic_Done"));
+            WriteReport(CollectBasicTemp(errors, ct));
+            if (errors.Count == 0) Log.Write(Loc.Get("Clean_Basic_Done"));
         }
-        catch (Exception ex) { Log.Write(Loc.Get("Clean_Error", ex.Message)); }
+        catch (Exception ex) when (ex is not OperationCanceledException) { Log.Write(Loc.Get("Clean_Error", ex.Message)); }
+        finally { LogCleanupErrors(errors); }
     }
 
     public static async Task TempAsync()
     {
+        var errors = new List<string>();
         try
         {
             if (Owner is null) return;
@@ -117,13 +146,13 @@ public static class CleanupOps
             DateTime started = DateTime.Now;
             List<CleanItem>? items = null;
             await TaskRunner.RunAsync(Owner, Loc.Get("Task_Temp_Title"), Steps("Task_Temp_Step", 3),
-                async (_, ct) => items = await Task.Run(CollectBasicTemp, ct),
+                async (_, ct) => items = await Task.Run(() => CollectBasicTemp(errors, ct), ct),
                 600, Loc.Get("Task_Temp_Title"));
             if (items is not null)
             {
                 WriteReport(items);
                 CleanupReportWindow.Show(Owner, items, Loc.Get("Task_Temp_Title"), started, DateTime.Now - started);
-                Log.Write(Loc.Get("Clean_Basic_Done"));
+                if (errors.Count == 0) Log.Write(Loc.Get("Clean_Basic_Done"));
                 _ = DiagnosticsService.RunAsync(false);
             }
         }
@@ -132,18 +161,22 @@ public static class CleanupOps
             Log.Write(Loc.Get("Log_TaskError", ex.Message));
             Ui.ShowTaskError("Limpiar Temporales", ex);
         }
+        finally { LogCleanupErrors(errors); }
     }
 
     // ---------- Limpieza profunda ----------
 
     public static async Task DeepCleanAsync()
     {
+        var errors = new List<string>();
+        bool backupSaved = false;
         try
         {
             if (Owner is null) return;
             if (!Confirm.HeavyAction(Loc.Get("Confirm_DeepClean_Title"), Loc.Get("Confirm_DeepClean_Message"))) return;
 
             OmegaState.Current.SaveBeforeDeepClean();
+            backupSaved = true;
             Log.Write(Loc.Get("Clean_Deep_Disabling"));
             SystemTools.Hidden("powercfg.exe", "-h", "off");
             Log.Write(Loc.Get("Clean_Deep_StoppingServices"));
@@ -159,7 +192,7 @@ public static class CleanupOps
                 {
                     try
                     {
-                        items = await Task.Run(() => DeepCleanWork(progress, ct), ct);
+                        items = await Task.Run(() => DeepCleanWork(progress, errors, ct), ct);
                     }
                     catch
                     {
@@ -191,13 +224,17 @@ public static class CleanupOps
         }
         catch (Exception ex)
         {
-            try { OmegaState.RestoreServices(); } catch { }
+            if (backupSaved)
+            {
+                try { OmegaState.RestoreServices(); } catch { }
+            }
             Log.Write(Loc.Get("Log_TaskError", ex.Message));
             Ui.ShowTaskError("Limpieza Profunda", ex);
         }
+        finally { LogCleanupErrors(errors); }
     }
 
-    private static List<CleanItem> DeepCleanWork(IProgress<string> progress, CancellationToken ct)
+    private static List<CleanItem> DeepCleanWork(IProgress<string> progress, List<string> errors, CancellationToken ct)
     {
         var items = new List<CleanItem>();
         var saved = new Dictionary<string, string?>();
@@ -228,10 +265,11 @@ public static class CleanupOps
             if (string.IsNullOrWhiteSpace(path) || !Directory.Exists(path)) continue;
             progress.Report("Limpiando: " + path);
             var item = Measure(path);
-            DeleteContentsAsync(path, ct).GetAwaiter().GetResult();
+            DeleteContentsAsync(path, errors, ct).GetAwaiter().GetResult();
             items.Add(item);
         }
 
+        ct.ThrowIfCancellationRequested();
         progress.Report("Vaciando papelera de reciclaje...");
         CleanupEngine.EmptyRecycleBin();
         items.Add(new CleanItem(null, 0, 0, RecycleBin: true));
@@ -244,7 +282,7 @@ public static class CleanupOps
                 SystemTools.StartService(name);
         }
 
-        items.AddRange(CleanCustomPaths(progress));
+        items.AddRange(CleanCustomPaths(progress, errors, ct));
         return items;
     }
 
@@ -350,105 +388,121 @@ public static class CleanupOps
 
     // ---------- Limpieza en 1 clic ----------
 
-    public static async Task OneClickAsync()
+    internal static Task<OneClickCleanupResult> ApplyOneClickPreviewAsync(
+        CleanupPlan plan) => Task.Run(async () =>
     {
+        using var servicePhaseDeadline = new CancellationTokenSource(TimeSpan.FromSeconds(1800 + 30));
+        var token = servicePhaseDeadline.Token;
+        string[] services = ["wuauserv", "bits", "cryptsvc", "appidsvc"];
+        var saved = services.ToDictionary(name => name, name => SystemTools.ServiceStatus(name) ?? "Running");
+        return await ApplyOneClickPreviewAsync(plan, () =>
+        {
+            foreach (string name in services) SystemTools.StopService(name);
+            SystemTools.Wait(TimeSpan.FromMilliseconds(800));
+        }, () => CleanPrefetchAsync(token), CleanupEngine.FlushDns, CleanupEngine.EmptyRecycleBin, () =>
+        {
+            foreach (string name in services)
+                if (saved[name] == "Running" && SystemTools.ServiceStatus(name) != "Running")
+                    SystemTools.StartService(name);
+        }, token);
+    });
+
+    internal static async Task<OneClickCleanupResult> ApplyOneClickPreviewAsync(
+        CleanupPlan plan, Action stopServices, Func<Task<(bool Completed, CleanItem? Item)>> cleanPrefetch, Func<bool> flushDns,
+        Func<bool> emptyRecycleBin, Action restoreServices, CancellationToken servicePhaseToken = default)
+    {
+        var failed = new List<string>();
+        CleanupApplyResult standard = new([], []);
+        CleanItem? prefetch = null;
+        bool emptied = false;
+        bool timedOut = false;
         try
         {
-            if (Owner is null) return;
-            if (!Confirm.HeavyAction(Loc.Get("Confirm_FullClean_Title"), Loc.Get("Confirm_FullClean_Message"))) return;
-            Log.Write(Loc.Get("Clean_1Click_Start"));
-
-            DateTime started = DateTime.Now;
-            List<CleanItem>? items = null;
-            await TaskRunner.RunAsync(Owner, Loc.Get("Task_FullClean_Title"), Steps("Task_FullClean_Step", 7),
-                async (progress, ct) =>
-                {
-                    try
-                    {
-                        items = await Task.Run(() => OneClickWork(progress, ct), ct);
-                    }
-                    catch
-                    {
-                        OmegaState.RestoreServices();
-                        throw;
-                    }
-                    Application.Current.Dispatcher.Invoke(() =>
-                    {
-                        try
-                        {
-                            double totalMb = items is not null ? WriteReport(items) : 0;
-                            Log.Write(Loc.Get("Clean_Report_RecycleBin"));
-                            Log.Write(Loc.Get("Clean_1Click_Done",
-                                Math.Round(totalMb / 1024d, 2).ToString(CultureInfo.CurrentCulture)));
-                            if (items is not null)
-                                CleanupReportWindow.Show(Owner, items, Loc.Get("Task_FullClean_Title"),
-                                    started, DateTime.Now - started);
-                        }
-                        catch (Exception ex) { Log.Write(Loc.Get("Clean_Error", ex.Message)); }
-                        _ = DiagnosticsService.RunAsync(false);
-                    });
-                }, 1800, Loc.Get("Task_FullClean_Title"));
+            servicePhaseToken.ThrowIfCancellationRequested();
+            stopServices();
+            standard = await CleanupEngine.ApplyPreviewAsync(plan with
+            {
+                Files = plan.Files.Where(file => !file.Target.IsCustom).ToArray()
+            }, servicePhaseToken);
+            servicePhaseToken.ThrowIfCancellationRequested();
+            var prefetchResult = await cleanPrefetch();
+            prefetch = prefetchResult.Item;
+            if (!prefetchResult.Completed) failed.Add("CleanupPreview_StepPrefetch");
+            servicePhaseToken.ThrowIfCancellationRequested();
+            if (!flushDns()) failed.Add("CleanupPreview_StepDns");
+            servicePhaseToken.ThrowIfCancellationRequested();
+            emptied = emptyRecycleBin();
+            if (!emptied) failed.Add("CleanupPreview_StepBin");
+            servicePhaseToken.ThrowIfCancellationRequested();
         }
-        catch (Exception ex)
+        catch (OperationCanceledException) when (servicePhaseToken.IsCancellationRequested)
         {
-            Log.Write(Loc.Get("Log_TaskError", ex.Message));
-            Ui.ShowTaskError("Limpieza 1-Click", ex);
+            timedOut = true;
         }
-    }
-
-    private static List<CleanItem> OneClickWork(IProgress<string> progress, CancellationToken ct)
-    {
-        var items = new List<CleanItem>();
-        var saved = new Dictionary<string, string?>();
-        foreach (var name in new[] { "wuauserv", "bits", "cryptsvc", "appidsvc" })
-            saved[name] = SystemTools.ServiceStatus(name) ?? "Running";
-
-        progress.Report("Deteniendo servicios de Windows Update...");
-        foreach (var name in new[] { "wuauserv", "bits", "cryptsvc", "appidsvc" })
-            SystemTools.StopService(name);
-        SystemTools.Wait(TimeSpan.FromMilliseconds(800));
-
-        var targets = new[]
+        finally
         {
-            Path.GetTempPath(),
+            restoreServices();
+        }
+        var custom = timedOut ? new CleanupApplyResult([], []) : await CleanupEngine.ApplyPreviewAsync(plan with
+        {
+            Files = plan.Files.Where(file => file.Target.IsCustom).ToArray()
+        });
+        var files = new CleanupApplyResult(standard.Locations.Concat(custom.Locations).ToArray(),
+            standard.Skipped.Concat(custom.Skipped).ToArray());
+        var legacyRoots = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
+        {
+            Path.TrimEndingDirectorySeparator(Path.GetTempPath()),
             Path.Combine(WinDir, "Temp"),
-            Path.Combine(WinDir, "Prefetch"),
             Path.Combine(LocalAppData, @"Microsoft\Edge\User Data\Default\Cache"),
             Path.Combine(LocalAppData, @"Google\Chrome\User Data\Default\Cache")
         };
+        var report = files.Locations.GroupBy(item =>
+            item.Target.IsCustom || legacyRoots.Contains(Path.TrimEndingDirectorySeparator(item.Target.Path))
+                ? Path.TrimEndingDirectorySeparator(item.Target.Path)
+                : Loc.Get("CleanupPreview_AdditionalCaches"), StringComparer.OrdinalIgnoreCase)
+            .Select(group => new CleanItem(group.Key, group.Sum(item => item.Count),
+                group.Sum(item => item.Bytes) / 1048576d)).ToList();
+        if (prefetch is not null) report.Add(prefetch);
+        if (emptied) report.Add(new(null, 0, 0, RecycleBin: true));
+        return new(files, failed.AsReadOnly(), report.AsReadOnly(), timedOut);
+    }
 
-        foreach (var path in targets)
+    private static async Task<(bool Completed, CleanItem? Item)> CleanPrefetchAsync(CancellationToken token)
+    {
+        token.ThrowIfCancellationRequested();
+        string path = Path.Combine(WinDir, "Prefetch");
+        using var lease = CleanupPreviewAccess.LockDirectory(path, out string reason);
+        if (lease is null) return (reason == "CleanupPreview_OmitMissing", null);
+
+        token.ThrowIfCancellationRequested();
+        SystemTools.TakeOwnership(path);
+        return await CleanPrefetchAsync(new CleanupTarget(path, path, false), null, token);
+    }
+
+    internal static async Task<(bool Completed, CleanItem? Item)> CleanPrefetchAsync(
+        CleanupTarget target, IProgress<string>? progress, CancellationToken token)
+    {
+        var report = new CleanupReport();
+        CleanItem Summarize() => new(target.Path, report.FilesDeleted, report.BytesFreed / 1048576d);
+
+        try
         {
-            ct.ThrowIfCancellationRequested();
-            if (string.IsNullOrWhiteSpace(path) || !Directory.Exists(path)) continue;
-            progress.Report("Limpiando: " + path);
-            var item = Measure(path);
-            DeleteContentsAsync(path, ct).GetAwaiter().GetResult();
-            items.Add(item);
+            await CleanupEngine.RunAsync([target], progress, token, report);
+        }
+        catch (OperationCanceledException) when (token.IsCancellationRequested)
+        {
+            return (false, report.FilesDeleted > 0 ? Summarize() : null);
         }
 
-        progress.Report("Vaciando cache DNS...");
-        CleanupEngine.FlushDns();
-
-        progress.Report("Vaciando papelera de reciclaje...");
-        CleanupEngine.EmptyRecycleBin();
-
-        progress.Report("Restaurando servicios...");
-        foreach (var (name, wanted) in saved)
-        {
-            if (string.Equals(wanted ?? "Running", "Running", StringComparison.OrdinalIgnoreCase) &&
-                SystemTools.ServiceStatus(name) != "Running")
-                SystemTools.StartService(name);
-        }
-
-        items.AddRange(CleanCustomPaths(progress));
-        return items;
+        return (report.Errors.Count == 0 && report.FilesSkipped == 0, Summarize());
     }
 
     // ---------- Rutas personalizadas ----------
 
-    private static IEnumerable<CleanItem> CleanCustomPaths(IProgress<string>? progress)
+    private static IEnumerable<CleanItem> CleanCustomPaths(
+        IProgress<string>? progress, List<string> errors, CancellationToken ct)
     {
+        ct.ThrowIfCancellationRequested();
         var items = new List<CleanItem>();
         List<string> configured;
         try { configured = Settings.Load().CustomCleanPaths ?? new List<string>(); }
@@ -456,27 +510,16 @@ public static class CleanupOps
 
         foreach (var raw in configured)
         {
-            if (string.IsNullOrWhiteSpace(raw)) continue;
-            string full;
-            try { full = Path.GetFullPath(raw.Trim().Trim('"')); }
-            catch { continue; }
-            if (string.IsNullOrWhiteSpace(full)) continue;
-            if (!Directory.Exists(full)) continue;
-            if (SystemTools.IsDriveRoot(full)) continue;
+            ct.ThrowIfCancellationRequested();
+            if (!CleanupTargets.TryGetSafeCustomPath(raw, out string full)) continue;
 
             progress?.Report("Limpiando: " + full);
-            var item = Measure(full);
-            SystemTools.TakeOwnership(full);
-            try
-            {
-                foreach (var entry in Directory.EnumerateFileSystemEntries(full))
-                {
-                    try { SystemTools.DeletePath(entry); } catch { }
-                }
-            }
-            catch { }
-            items.Add(item);
+            var target = new CleanupTarget(full, full, false) { IsCustom = true };
+            var report = CollectCleanupWarningsAsync(errors,
+                partial => CleanupEngine.RunAsync([target], null, ct, partial)).GetAwaiter().GetResult();
+            items.Add(new CleanItem(full, report.FilesDeleted, Math.Round(report.BytesFreed / 1048576d, 2)));
         }
+        ct.ThrowIfCancellationRequested();
         return items;
     }
 
@@ -492,10 +535,10 @@ public static class CleanupOps
             await TaskRunner.RunProcessAsync(Owner, Loc.Get("Task_Drivers_Title"), Steps("Task_Drivers_Step", 4),
                 (_, _) =>
                 {
+                    OmegaState.Current.SaveBeforeDeepClean();
                     Process? dism = null;
                     try
                     {
-                        OmegaState.Current.SaveBeforeDeepClean();
                         Log.Write(Loc.Get("Drivers_Start"));
                         try { RestorePointService.Create("Before driver cleanup"); } catch { }
 
